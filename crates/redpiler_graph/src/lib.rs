@@ -15,6 +15,8 @@ pub struct BlockPos {
 pub enum LinkType {
     Default,
     Side,
+    /// The target observer watches the source's block state.
+    Observe,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Copy, Debug)]
@@ -43,6 +45,7 @@ pub enum NodeType {
     Wire,
     Constant,
     NoteBlock,
+    Observer,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]

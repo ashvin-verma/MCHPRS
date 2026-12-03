@@ -248,6 +248,19 @@ pub fn get_state_for_placement(
         },
         Item::BoneBlock => Block::BoneBlock { axis: BlockAxis::Y },
         Item::HayBlock => Block::HayBlock { axis: BlockAxis::Y },
+        // Vanilla: pistons face the player, observers look where the player looks.
+        Item::Piston => Block::Piston {
+            extended: false,
+            facing: context.player.get_facing().opposite(),
+        },
+        Item::StickyPiston => Block::StickyPiston {
+            extended: false,
+            facing: context.player.get_facing().opposite(),
+        },
+        Item::Observer => Block::Observer {
+            facing: context.player.get_facing(),
+            powered: false,
+        },
         Item::EndPortalFrame => Block::EndPortalFrame {
             eye: false,
             facing: context.player.get_direction().opposite(),

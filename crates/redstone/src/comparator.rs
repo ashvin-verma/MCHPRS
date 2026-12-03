@@ -13,6 +13,9 @@ fn get_power_on_side(world: &impl World, pos: BlockPos, side: BlockDirection) ->
         wire.power
     } else if let Block::RedstoneBlock = side_block {
         15
+    } else if let Block::Observer { .. } = side_block {
+        // Vanilla reads the direct signal of any signal source on a comparator's side.
+        super::get_weak_power(side_block, world, side_pos, side.block_face(), false)
     } else {
         0
     }
@@ -32,6 +35,7 @@ pub fn has_override(block: Block) -> bool {
             | Block::Furnace { .. }
             | Block::Hopper { .. }
             | Block::Cauldron
+            | Block::WaterCauldron { .. }
             | Block::Composter { .. }
             | Block::Cake { .. }
             | Block::EndPortalFrame { eye: true, .. }
@@ -54,6 +58,8 @@ pub fn get_override(block: Block, world: &impl World, pos: BlockPos) -> u8 {
                 None => 0,
             }
         }
+        // Vanilla: an empty cauldron reads 0, a water cauldron its level (1-3).
+        Block::Cauldron => 0,
         Block::WaterCauldron { level } => level,
         Block::Composter { level } => level,
         Block::Cake { bites } => 14 - 2 * bites,
@@ -180,10 +186,10 @@ pub fn tick(mut comp: Comparator, world: &mut impl World, pos: BlockPos) {
         let powered = comp.powered;
         if powered && !should_be_powered {
             comp.powered = false;
-            world.set_block(pos, Block::Comparator(comp));
+            crate::set_block(world, pos, Block::Comparator(comp));
         } else if !powered && should_be_powered {
             comp.powered = true;
-            world.set_block(pos, Block::Comparator(comp));
+            crate::set_block(world, pos, Block::Comparator(comp));
         }
         on_state_change(comp, world, pos);
     }

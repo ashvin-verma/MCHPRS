@@ -25,7 +25,7 @@ use mchprs_redpiler::{Compiler, CompilerOptions};
 use mchprs_save_data::plot_data::{ChunkData, PlotData, Tps, WorldSendRate};
 use mchprs_text::TextComponent;
 use mchprs_world::storage::Chunk;
-use mchprs_world::{TickEntry, TickPriority, World};
+use mchprs_world::{Parity, RedstoneState, TickEntry, TickPriority, World};
 use monitor::TimingsMonitor;
 use scoreboard::RedpilerState;
 use std::cmp::Ordering;
@@ -99,9 +99,22 @@ pub struct PlotWorld {
     pub chunks: Vec<Chunk>,
     pub to_be_ticked: Vec<TickEntry>,
     pub packet_senders: Vec<PlayerPacketSender>,
+    /// Engine state (parity flags, clock, block events, moving blocks). Not saved.
+    pub redstone: RedstoneState,
 }
 
 impl PlotWorld {
+    fn new_redstone_state() -> RedstoneState {
+        RedstoneState {
+            parity: if crate::config::CONFIG.vanilla_parity {
+                Parity::VANILLA
+            } else {
+                Parity::LEGACY
+            },
+            ..Default::default()
+        }
+    }
+
     fn get_chunk_index_for_chunk(&self, chunk_x: i32, chunk_z: i32) -> usize {
         let local_x = chunk_x - self.x * PLOT_WIDTH;
         let local_z = chunk_z - self.z * PLOT_WIDTH;
@@ -220,6 +233,18 @@ impl World for PlotWorld {
         self.to_be_ticked.iter().any(|e| e.pos == pos)
     }
 
+    fn redstone_state(&self) -> Option<&RedstoneState> {
+        Some(&self.redstone)
+    }
+
+    fn redstone_state_mut(&mut self) -> Option<&mut RedstoneState> {
+        Some(&mut self.redstone)
+    }
+
+    fn tick_entries_mut(&mut self) -> Option<&mut Vec<TickEntry>> {
+        Some(&mut self.to_be_ticked)
+    }
+
     fn play_sound(
         &mut self,
         pos: BlockPos,
@@ -285,16 +310,7 @@ impl Plot {
             return;
         }
 
-        self.world
-            .to_be_ticked
-            .sort_by_key(|e| (e.ticks_left, e.tick_priority));
-        for pending in &mut self.world.to_be_ticked {
-            pending.ticks_left = pending.ticks_left.saturating_sub(1);
-        }
-        while self.world.to_be_ticked.first().map_or(1, |e| e.ticks_left) == 0 {
-            let entry = self.world.to_be_ticked.remove(0);
-            mchprs_redstone::tick(self.world.get_block(entry.pos), &mut self.world, entry.pos);
-        }
+        mchprs_redstone::tick_world(&mut self.world);
     }
 
     /// Send a block change to all connected players
@@ -682,6 +698,18 @@ impl Plot {
             .set_redpiler_options(&self.players, &options);
 
         let bounds = self.world.get_corners();
+        if let Err((pos, what)) = mchprs_redpiler::check_supported(&self.world, bounds) {
+            let msg = format!(
+                "Redpiler cannot compile this plot: it contains {} at {}. Run it without redpiler.",
+                what, pos
+            );
+            for player in &mut self.players {
+                player.send_error_message(&msg);
+            }
+            self.scoreboard
+                .set_redpiler_state(&self.players, RedpilerState::Stopped);
+            return;
+        }
         // TODO: use monitor
         let monitor = Default::default();
         let ticks = self.world.to_be_ticked.drain(..).collect();
@@ -1126,6 +1154,7 @@ impl Plot {
             chunks,
             to_be_ticked: plot_data.pending_ticks,
             packet_senders: Vec::new(),
+            redstone: PlotWorld::new_redstone_state(),
         };
         let tps = plot_data.tps;
         let world_send_rate = plot_data.world_send_rate;

@@ -70,6 +70,8 @@ impl<'world, W: World> BlockLookupCache<'world, W> {
 
 struct InputSearchState<'a, W: World> {
     world: &'a W,
+    /// `Parity::no_stacked_dust`: dust does not conduct to dust directly above or below.
+    no_stacked_dust: bool,
     graph: &'a mut CompileGraph,
     pos_map: FxHashMap<BlockPos, NodeIdx>,
     block_lookup_cache: BlockLookupCache<'a, W>,
@@ -86,6 +88,7 @@ impl<'a, W: World> InputSearchState<'a, W> {
 
         InputSearchState {
             world,
+            no_stacked_dust: world.parity().no_stacked_dust,
             graph,
             pos_map,
             block_lookup_cache: BlockLookupCache::new(world),
@@ -199,6 +202,10 @@ impl<'a, W: World> InputSearchState<'a, W> {
                 let neighbor_pos = pos.offset(*side);
                 let neighbor = self.block_lookup_cache.get_block(neighbor_pos);
 
+                if self.no_stacked_dust && !side.is_horizontal() && is_wire(neighbor) {
+                    continue;
+                }
+
                 self.get_redstone_links(
                     neighbor,
                     *side,
@@ -264,7 +271,7 @@ impl<'a, W: World> InputSearchState<'a, W> {
     fn search_comparator_side(&mut self, id: NodeIdx, pos: BlockPos, side: BlockDirection) {
         let side_pos = pos.offset(side.block_face());
         let side_block = self.block_lookup_cache.get_block(side_pos);
-        if (mchprs_redstone::is_diode(side_block)
+        if ((mchprs_redstone::is_diode(side_block) || matches!(side_block, Block::Observer { .. }))
             && provides_weak_power(side_block, side.block_face()))
             || matches!(side_block, Block::RedstoneBlock)
         {
@@ -328,6 +335,15 @@ impl<'a, W: World> InputSearchState<'a, W> {
             Block::RedstoneWire { .. } => {
                 self.search_wire(id, pos, LinkType::Default, 0);
             }
+            Block::Observer { facing, .. } => {
+                // The observer watches the block it faces. A block without a node never
+                // changes while redpiler runs, so it needs no link.
+                let watched = facing.offset_pos(pos, 1);
+                if let Some(&watched_id) = self.pos_map.get(&watched) {
+                    self.graph
+                        .add_edge(watched_id, id, CompileLink::new(LinkType::Observe, 0));
+                }
+            }
             Block::RedstoneLamp { .. } | Block::IronTrapdoor { .. } | Block::NoteBlock { .. } => {
                 for face in &BlockFace::values() {
                     let neighbor_pos = pos.offset(*face);
@@ -379,6 +395,7 @@ fn provides_weak_power(block: Block, side: BlockFace) -> bool {
         Block::StoneButton { .. } => true,
         Block::Repeater(repeater) => repeater.facing.block_face() == side,
         Block::Comparator(comparator) => comparator.facing.block_face() == side,
+        Block::Observer { facing, .. } => facing.block_face() == side,
         _ => false,
     }
 }
@@ -404,6 +421,7 @@ fn provides_strong_power(block: Block, side: BlockFace) -> bool {
         },
         Block::Repeater(repeater) => repeater.facing.block_face() == side,
         Block::Comparator(comparator) => comparator.facing.block_face() == side,
+        Block::Observer { facing, .. } => facing.block_face() == side,
         _ => false,
     }
 }

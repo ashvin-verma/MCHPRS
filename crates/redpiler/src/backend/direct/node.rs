@@ -79,6 +79,14 @@ impl ForwardLink {
         }
     }
 
+    /// A link to an observer that watches the source node's block state.
+    pub fn observe(id: NodeId) -> Self {
+        assert!(id.index() < (1 << 27));
+        Self {
+            data: (id.index() as u32) << 5 | 0b11111,
+        }
+    }
+
     pub fn node(self) -> NodeId {
         unsafe {
             // safety: ForwardLink is constructed using a NodeId
@@ -162,6 +170,7 @@ pub enum NodeType {
     NoteBlock {
         noteblock_id: u16,
     },
+    Observer,
 }
 
 #[repr(align(16))]
@@ -195,6 +204,8 @@ pub struct Node {
     pub side_inputs: NodeInput,
 
     pub fwd_link_range: ForwardLinkRange,
+    /// The last `observe_links` links of `fwd_link_range` go to observers watching this node.
+    pub observe_links: u16,
 
     pub is_io: bool,
 

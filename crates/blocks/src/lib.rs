@@ -257,6 +257,34 @@ impl BlockFacing {
         pos
     }
 
+    pub fn opposite(self) -> BlockFacing {
+        use BlockFacing::*;
+        match self {
+            North => South,
+            South => North,
+            East => West,
+            West => East,
+            Up => Down,
+            Down => Up,
+        }
+    }
+
+    pub fn block_face(self) -> BlockFace {
+        match self {
+            BlockFacing::North => BlockFace::North,
+            BlockFacing::South => BlockFace::South,
+            BlockFacing::East => BlockFace::East,
+            BlockFacing::West => BlockFace::West,
+            BlockFacing::Up => BlockFace::Top,
+            BlockFacing::Down => BlockFace::Bottom,
+        }
+    }
+
+    pub fn values() -> [BlockFacing; 6] {
+        use BlockFacing::*;
+        [North, East, South, West, Up, Down]
+    }
+
     pub fn rotate(self) -> BlockFacing {
         use BlockFacing::*;
         match self {

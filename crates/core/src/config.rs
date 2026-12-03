@@ -73,6 +73,8 @@ gen_config! {
     luckperms: Option<PermissionsConfig> = None,
     block_in_hitbox: bool = true,
     auto_redpiler: bool = false,
+    // Vanilla parity mode (see PARITY.md): torch burnout, no conduction between stacked dust.
+    vanilla_parity: bool = false,
     velocity: Option<VelocityConfig> = None
 }
 

@@ -14,7 +14,8 @@ use mchprs_blocks::block_entities::BlockEntity;
 use mchprs_blocks::blocks::{Block, ComparatorMode, Instrument};
 use mchprs_blocks::BlockPos;
 use mchprs_redstone::{bool_to_ss, noteblock};
-use mchprs_world::{TickEntry, TickPriority, World};
+use mchprs_redstone::TORCH_TOGGLE_WINDOW_RT;
+use mchprs_world::{Parity, TickEntry, TickPriority, World};
 use node::{Node, NodeId, NodeType, Nodes};
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
@@ -42,6 +43,11 @@ impl Queues {
 struct TickScheduler {
     queues_deque: [Queues; Self::NUM_QUEUES],
     pos: usize,
+    /// Ticks run so far (only used to time `far` ticks).
+    now: u64,
+    /// Ticks more than `NUM_QUEUES - 1` ahead (only burnt-out torches): due time, node,
+    /// priority.
+    far: Vec<(u64, NodeId, TickPriority)>,
 }
 
 impl TickScheduler {
@@ -68,6 +74,11 @@ impl TickScheduler {
                 }
             }
         }
+        for (due, node, priority) in self.far.drain(..) {
+            for (pos, _) in blocks[node.index()].as_ref().iter().copied() {
+                world.schedule_tick(pos, (due - self.now) as u32, priority);
+            }
+        }
         for queues in self.queues_deque.iter_mut() {
             for queue in queues.0.iter_mut() {
                 queue.clear();
@@ -76,12 +87,29 @@ impl TickScheduler {
     }
 
     fn schedule_tick(&mut self, node: NodeId, delay: usize, priority: TickPriority) {
+        if delay >= Self::NUM_QUEUES {
+            self.far.push((self.now + delay as u64, node, priority));
+            return;
+        }
         self.queues_deque[(self.pos + delay) % Self::NUM_QUEUES].0[priority as usize].push(node);
     }
 
     fn queues_this_tick(&mut self) -> Queues {
         self.pos = (self.pos + 1) % Self::NUM_QUEUES;
-        mem::take(&mut self.queues_deque[self.pos])
+        self.now += 1;
+        let mut queues = mem::take(&mut self.queues_deque[self.pos]);
+        if !self.far.is_empty() {
+            let now = self.now;
+            self.far.retain(|&(due, node, priority)| {
+                if due == now {
+                    queues.0[priority as usize].push(node);
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        queues
     }
 
     fn end_tick(&mut self, queues: Queues) {
@@ -98,6 +126,9 @@ impl TickScheduler {
     }
 
     fn has_pending_ticks(&self) -> bool {
+        if !self.far.is_empty() {
+            return true;
+        }
         for queues in &self.queues_deque {
             for queue in &queues.0 {
                 if !queue.is_empty() {
@@ -122,6 +153,11 @@ pub struct DirectBackend {
     scheduler: TickScheduler,
     events: Vec<Event>,
     noteblock_info: Vec<(SmallVec<[BlockPos; 1]>, Instrument, u8)>,
+    parity: Parity,
+    /// `Some` (the world clock) when torch burnout is on: redstone ticks run so far.
+    clock: Option<u64>,
+    /// Torch turn-off times in the last 30 rt, per torch node (torch burnout only).
+    torch_toggles: FxHashMap<NodeId, SmallVec<[u64; 8]>>,
 }
 
 impl DirectBackend {
@@ -132,12 +168,21 @@ impl DirectBackend {
     fn set_node(&mut self, node_id: NodeId, powered: bool, new_power: u8) {
         let node = &mut self.nodes[node_id];
         let old_power = node.output_power;
+        let old_powered = node.powered;
 
         node.changed = true;
         node.powered = powered;
         node.output_power = new_power;
 
-        for forward_link in self.forward_links.get(&node.fwd_link_range) {
+        let links = self.forward_links.get(&node.fwd_link_range);
+        let (power_links, observer_links) = links.split_at(links.len() - node.observe_links as usize);
+        if old_powered != powered {
+            for link in observer_links {
+                observer_schedule_pulse(&mut self.scheduler, &mut self.nodes, link.node());
+            }
+        }
+
+        for forward_link in power_links {
             let side = forward_link.side();
             let distance = forward_link.ss();
             let update = forward_link.node();
@@ -166,6 +211,7 @@ impl DirectBackend {
                 &mut self.scheduler,
                 &mut self.events,
                 &mut self.nodes,
+                &self.forward_links,
                 update,
             );
         }
@@ -184,6 +230,22 @@ impl JITBackend for DirectBackend {
 
     fn reset<W: World>(&mut self, world: &mut W, io_only: bool) {
         self.scheduler.reset(world, &self.blocks);
+        self.scheduler.now = 0;
+        if let (Some(clock), Some(state)) = (self.clock, world.redstone_state_mut()) {
+            state.clock = Some(clock);
+            state.torch_toggles = self
+                .torch_toggles
+                .iter()
+                .flat_map(|(node, times)| {
+                    let pos = self.blocks[node.index()].first().map(|&(pos, _)| pos);
+                    times.iter().filter_map(move |&t| Some((pos?, t)))
+                })
+                .collect();
+            state.torch_toggles.sort_by_key(|&(_, t)| t);
+        }
+        self.torch_toggles.clear();
+        self.clock = None;
+        self.parity = Parity::LEGACY;
 
         let nodes = std::mem::take(&mut self.nodes);
 
@@ -237,7 +299,31 @@ impl JITBackend for DirectBackend {
         }
     }
 
+    fn set_world_state(
+        &mut self,
+        parity: Parity,
+        clock: Option<u64>,
+        torch_toggles: &[(BlockPos, u64)],
+    ) {
+        self.parity = parity;
+        if parity.torch_burnout {
+            let clock = clock.unwrap_or(0);
+            self.clock = Some(clock);
+            for &(pos, t) in torch_toggles {
+                if let Some(&node) = self.pos_map.get(&pos)
+                    && matches!(self.nodes[node].ty, NodeType::Torch)
+                    && clock.saturating_sub(t) <= TORCH_TOGGLE_WINDOW_RT
+                {
+                    self.torch_toggles.entry(node).or_default().push(t);
+                }
+            }
+        }
+    }
+
     fn tick(&mut self) {
+        if let Some(clock) = &mut self.clock {
+            *clock += 1;
+        }
         let mut queues = self.scheduler.queues_this_tick();
 
         queues.drain_each(|node_id| {
@@ -293,6 +379,30 @@ impl JITBackend for DirectBackend {
 
     fn has_pending_ticks(&self) -> bool {
         self.scheduler.has_pending_ticks()
+    }
+}
+
+/// An observer's watched node changed: schedule its pulse unless it is on or already pending.
+#[inline(never)]
+fn observer_schedule_pulse(scheduler: &mut TickScheduler, nodes: &mut Nodes, observer: NodeId) {
+    let node = &mut nodes[observer];
+    if !node.powered && !node.pending_tick {
+        schedule_tick(scheduler, observer, node, 1, TickPriority::Normal);
+    }
+}
+
+/// Tells the observers watching `node_id` that its block state changed.
+fn notify_observers(
+    scheduler: &mut TickScheduler,
+    nodes: &mut Nodes,
+    forward_links: &ForwardLinks,
+    node_id: NodeId,
+) {
+    let node = &nodes[node_id];
+    let links = forward_links.get(&node.fwd_link_range);
+    let observers = &links[links.len() - node.observe_links as usize..];
+    for link in observers {
+        observer_schedule_pulse(scheduler, nodes, link.node());
     }
 }
 
@@ -386,6 +496,7 @@ impl fmt::Display for DirectBackend {
                 NodeType::Wire => "Wire".to_string(),
                 NodeType::Constant => format!("Constant({})", node.output_power),
                 NodeType::NoteBlock { .. } => "NoteBlock".to_string(),
+                NodeType::Observer => "Observer".to_string(),
             };
             let pos = if !self.blocks[id].is_empty() {
                 let mut string = String::new();

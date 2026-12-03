@@ -130,6 +130,24 @@ pub enum Block {
         facing: BlockFacing,
         powered: bool,
     },
+    Piston {
+        extended: bool,
+        facing: BlockFacing,
+    },
+    StickyPiston {
+        extended: bool,
+        facing: BlockFacing,
+    },
+    PistonHead {
+        ty: PistonType,
+        facing: BlockFacing,
+        short: bool,
+    },
+    MovingPiston {
+        ty: PistonType,
+        facing: BlockFacing,
+    },
+    Obsidian,
     SeaPickle {
         pickles: u8,
         waterlogged: bool,
@@ -347,6 +365,11 @@ impl Block {
             Block::Comparator(_) => "minecraft:comparator",
             Block::RedstoneBlock => "minecraft:redstone_block",
             Block::Observer { .. } => "minecraft:observer",
+            Block::Piston { .. } => "minecraft:piston",
+            Block::StickyPiston { .. } => "minecraft:sticky_piston",
+            Block::PistonHead { .. } => "minecraft:piston_head",
+            Block::MovingPiston { .. } => "minecraft:moving_piston",
+            Block::Obsidian => "minecraft:obsidian",
             Block::SeaPickle { .. } => "minecraft:sea_pickle",
             Block::Target { .. } => "minecraft:target",
             Block::OakPressurePlate { .. } => "minecraft:oak_pressure_plate",
@@ -596,6 +619,24 @@ impl Block {
                 facing: BlockFacing::South,
                 powered: false,
             },
+            "minecraft:piston" => Block::Piston {
+                extended: false,
+                facing: BlockFacing::North,
+            },
+            "minecraft:sticky_piston" => Block::StickyPiston {
+                extended: false,
+                facing: BlockFacing::North,
+            },
+            "minecraft:piston_head" => Block::PistonHead {
+                ty: PistonType::Normal,
+                facing: BlockFacing::North,
+                short: false,
+            },
+            "minecraft:moving_piston" => Block::MovingPiston {
+                ty: PistonType::Normal,
+                facing: BlockFacing::North,
+            },
+            "minecraft:obsidian" => Block::Obsidian,
             "minecraft:sea_pickle" => Block::SeaPickle {
                 pickles: 1,
                 waterlogged: true,
@@ -743,6 +784,7 @@ impl Block {
         match self {
             Block::Stone => true,
             Block::RedstoneLamp { .. } => true,
+            Block::Obsidian => true,
             Block::Target { .. } => true,
             Block::Barrel { .. } => true,
             Block::Sandstone => true,
@@ -825,6 +867,7 @@ impl Block {
             Block::Glowstone => true,
             Block::RedstoneLamp { .. } => true,
             Block::RedstoneBlock => true,
+            Block::Obsidian => true,
             Block::Target { .. } => true,
             Block::Barrel { .. } => true,
             Block::Hopper { .. } => true,
@@ -923,6 +966,10 @@ impl Block {
             Block::Glass => true,
             Block::Glowstone => true,
             Block::RedstoneBlock => true,
+            Block::Piston { .. } => true,
+            Block::StickyPiston { .. } => true,
+            Block::PistonHead { .. } => true,
+            Block::MovingPiston { .. } => true,
             Block::Hopper { .. } => true,
             Block::SmoothStoneSlab { .. } => self.is_transparent_dynamic(),
             Block::QuartzSlab { .. } => self.is_transparent_dynamic(),
@@ -1183,6 +1230,24 @@ impl Block {
                 <BlockFacing as BlockProperty>::decode(facing, &props, "facing");
                 <bool as BlockProperty>::decode(powered, &props, "powered");
             }
+            Block::Piston { extended, facing } => {
+                <bool as BlockProperty>::decode(extended, &props, "extended");
+                <BlockFacing as BlockProperty>::decode(facing, &props, "facing");
+            }
+            Block::StickyPiston { extended, facing } => {
+                <bool as BlockProperty>::decode(extended, &props, "extended");
+                <BlockFacing as BlockProperty>::decode(facing, &props, "facing");
+            }
+            Block::PistonHead { ty, facing, short } => {
+                <PistonType as BlockProperty>::decode(ty, &props, "type");
+                <BlockFacing as BlockProperty>::decode(facing, &props, "facing");
+                <bool as BlockProperty>::decode(short, &props, "short");
+            }
+            Block::MovingPiston { ty, facing } => {
+                <PistonType as BlockProperty>::decode(ty, &props, "type");
+                <BlockFacing as BlockProperty>::decode(facing, &props, "facing");
+            }
+            Block::Obsidian => {}
             Block::SeaPickle {
                 pickles,
                 waterlogged,
@@ -1610,6 +1675,24 @@ impl Block {
                 <BlockFacing as BlockProperty>::encode(*facing, &mut props, "facing");
                 <bool as BlockProperty>::encode(*powered, &mut props, "powered");
             }
+            Block::Piston { extended, facing } => {
+                <bool as BlockProperty>::encode(*extended, &mut props, "extended");
+                <BlockFacing as BlockProperty>::encode(*facing, &mut props, "facing");
+            }
+            Block::StickyPiston { extended, facing } => {
+                <bool as BlockProperty>::encode(*extended, &mut props, "extended");
+                <BlockFacing as BlockProperty>::encode(*facing, &mut props, "facing");
+            }
+            Block::PistonHead { ty, facing, short } => {
+                <PistonType as BlockProperty>::encode(*ty, &mut props, "type");
+                <BlockFacing as BlockProperty>::encode(*facing, &mut props, "facing");
+                <bool as BlockProperty>::encode(*short, &mut props, "short");
+            }
+            Block::MovingPiston { ty, facing } => {
+                <PistonType as BlockProperty>::encode(*ty, &mut props, "type");
+                <BlockFacing as BlockProperty>::encode(*facing, &mut props, "facing");
+            }
+            Block::Obsidian => {}
             Block::SeaPickle {
                 pickles,
                 waterlogged,
@@ -2031,6 +2114,24 @@ impl Block {
                 <BlockFacing as BlockTransform>::rotate(facing, amt);
                 <bool as BlockTransform>::rotate(powered, amt);
             }
+            Block::Piston { extended, facing } => {
+                <bool as BlockTransform>::rotate(extended, amt);
+                <BlockFacing as BlockTransform>::rotate(facing, amt);
+            }
+            Block::StickyPiston { extended, facing } => {
+                <bool as BlockTransform>::rotate(extended, amt);
+                <BlockFacing as BlockTransform>::rotate(facing, amt);
+            }
+            Block::PistonHead { ty, facing, short } => {
+                <PistonType as BlockTransform>::rotate(ty, amt);
+                <BlockFacing as BlockTransform>::rotate(facing, amt);
+                <bool as BlockTransform>::rotate(short, amt);
+            }
+            Block::MovingPiston { ty, facing } => {
+                <PistonType as BlockTransform>::rotate(ty, amt);
+                <BlockFacing as BlockTransform>::rotate(facing, amt);
+            }
+            Block::Obsidian => {}
             Block::SeaPickle {
                 pickles,
                 waterlogged,
@@ -2451,6 +2552,24 @@ impl Block {
                 <BlockFacing as BlockTransform>::flip(facing, dir);
                 <bool as BlockTransform>::flip(powered, dir);
             }
+            Block::Piston { extended, facing } => {
+                <bool as BlockTransform>::flip(extended, dir);
+                <BlockFacing as BlockTransform>::flip(facing, dir);
+            }
+            Block::StickyPiston { extended, facing } => {
+                <bool as BlockTransform>::flip(extended, dir);
+                <BlockFacing as BlockTransform>::flip(facing, dir);
+            }
+            Block::PistonHead { ty, facing, short } => {
+                <PistonType as BlockTransform>::flip(ty, dir);
+                <BlockFacing as BlockTransform>::flip(facing, dir);
+                <bool as BlockTransform>::flip(short, dir);
+            }
+            Block::MovingPiston { ty, facing } => {
+                <PistonType as BlockTransform>::flip(ty, dir);
+                <BlockFacing as BlockTransform>::flip(facing, dir);
+            }
+            Block::Obsidian => {}
             Block::SeaPickle {
                 pickles,
                 waterlogged,
@@ -2789,6 +2908,15 @@ impl Block {
             Block::Observer { facing, powered } => {
                 12550 + (facing.get_id()) * 2 + (!powered as u32)
             }
+            Block::Piston { extended, facing } => 2011 + (!extended as u32) * 6 + (facing.get_id()),
+            Block::StickyPiston { extended, facing } => {
+                1992 + (!extended as u32) * 6 + (facing.get_id())
+            }
+            Block::PistonHead { ty, facing, short } => {
+                2023 + (ty.get_id()) * 12 + (facing.get_id()) * 2 + (!short as u32)
+            }
+            Block::MovingPiston { ty, facing } => 2063 + (ty.get_id()) * 6 + (facing.get_id()),
+            Block::Obsidian => 2354,
             Block::SeaPickle {
                 pickles,
                 waterlogged,
@@ -3174,6 +3302,39 @@ impl Block {
                     facing: BlockFacing::from_id(((id / 2) % 6)),
                     powered: (((id) % 2) & 1) == 0,
                 }
+            }
+            2011..2023 => {
+                id -= 2011;
+                Block::Piston {
+                    extended: (((id / 6) % 2) & 1) == 0,
+                    facing: BlockFacing::from_id(((id) % 6)),
+                }
+            }
+            1992..2004 => {
+                id -= 1992;
+                Block::StickyPiston {
+                    extended: (((id / 6) % 2) & 1) == 0,
+                    facing: BlockFacing::from_id(((id) % 6)),
+                }
+            }
+            2023..2047 => {
+                id -= 2023;
+                Block::PistonHead {
+                    ty: PistonType::from_id(((id / 12) % 2)),
+                    facing: BlockFacing::from_id(((id / 2) % 6)),
+                    short: (((id) % 2) & 1) == 0,
+                }
+            }
+            2063..2075 => {
+                id -= 2063;
+                Block::MovingPiston {
+                    ty: PistonType::from_id(((id / 6) % 2)),
+                    facing: BlockFacing::from_id(((id) % 6)),
+                }
+            }
+            2354..2355 => {
+                id -= 2354;
+                Block::Obsidian
             }
             12933..12941 => {
                 id -= 12933;
@@ -3740,6 +3901,7 @@ impl Block {
     pub fn is_stone(self) -> bool {
         match self {
             Block::Stone => true,
+            Block::Obsidian => true,
             Block::Sandstone => true,
             Block::CoalBlock => true,
             Block::WhiteConcrete => true,
@@ -3935,6 +4097,16 @@ impl FromStr for ComparatorMode {
         })
     }
 }
+impl FromStr for PistonType {
+    type Err = ();
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(match s {
+            "normal" => PistonType::Normal,
+            "sticky" => PistonType::Sticky,
+            _ => return Err(()),
+        })
+    }
+}
 impl std::fmt::Display for BlockDirection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
@@ -4046,6 +4218,14 @@ impl std::fmt::Display for ComparatorMode {
         f.write_str(match self {
             ComparatorMode::Compare => "compare",
             ComparatorMode::Subtract => "subtract",
+        })
+    }
+}
+impl std::fmt::Display for PistonType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            PistonType::Normal => "normal",
+            PistonType::Sticky => "sticky",
         })
     }
 }
@@ -4203,6 +4383,18 @@ impl ComparatorMode {
         }
     }
 }
+impl PistonType {
+    fn get_id(self) -> u32 {
+        self as u32
+    }
+    fn from_id(id: u32) -> Self {
+        match id {
+            0 => PistonType::Normal,
+            1 => PistonType::Sticky,
+            id => unreachable!(),
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
     Stone,
@@ -4228,6 +4420,9 @@ pub enum Item {
     Comparator,
     RedstoneBlock,
     Observer,
+    Piston,
+    StickyPiston,
+    Obsidian,
     SeaPickle,
     Target,
     OakPressurePlate,
@@ -4368,6 +4563,9 @@ impl Item {
             Item::Comparator => 660,
             Item::RedstoneBlock => 658,
             Item::Observer => 665,
+            Item::Piston => 661,
+            Item::StickyPiston => 662,
+            Item::Obsidian => 289,
             Item::SeaPickle => 200,
             Item::Target => 670,
             Item::OakPressurePlate => 698,
@@ -4508,6 +4706,9 @@ impl Item {
             660 => Item::Comparator,
             658 => Item::RedstoneBlock,
             665 => Item::Observer,
+            661 => Item::Piston,
+            662 => Item::StickyPiston,
+            289 => Item::Obsidian,
             200 => Item::SeaPickle,
             670 => Item::Target,
             698 => Item::OakPressurePlate,
@@ -4648,6 +4849,9 @@ impl Item {
             Item::Comparator => "minecraft:comparator",
             Item::RedstoneBlock => "minecraft:redstone_block",
             Item::Observer => "minecraft:observer",
+            Item::Piston => "minecraft:piston",
+            Item::StickyPiston => "minecraft:sticky_piston",
+            Item::Obsidian => "minecraft:obsidian",
             Item::SeaPickle => "minecraft:sea_pickle",
             Item::Target => "minecraft:target",
             Item::OakPressurePlate => "minecraft:oak_pressure_plate",
@@ -4788,6 +4992,9 @@ impl Item {
             "minecraft:comparator" => Item::Comparator,
             "minecraft:redstone_block" => Item::RedstoneBlock,
             "minecraft:observer" => Item::Observer,
+            "minecraft:piston" => Item::Piston,
+            "minecraft:sticky_piston" => Item::StickyPiston,
+            "minecraft:obsidian" => Item::Obsidian,
             "minecraft:sea_pickle" => Item::SeaPickle,
             "minecraft:target" => Item::Target,
             "minecraft:oak_pressure_plate" => Item::OakPressurePlate,
@@ -4909,6 +5116,7 @@ impl Item {
             Item::Glass => Some(Block::Glass),
             Item::Glowstone => Some(Block::Glowstone),
             Item::RedstoneBlock => Some(Block::RedstoneBlock),
+            Item::Obsidian => Some(Block::Obsidian),
             Item::Sandstone => Some(Block::Sandstone),
             Item::CoalBlock => Some(Block::CoalBlock),
             Item::QuartzBlock => Some(Block::QuartzBlock),
@@ -5014,6 +5222,9 @@ impl Item {
             Item::Comparator => true,
             Item::RedstoneBlock => true,
             Item::Observer => true,
+            Item::Piston => true,
+            Item::StickyPiston => true,
+            Item::Obsidian => true,
             Item::SeaPickle => true,
             Item::Target => true,
             Item::OakPressurePlate => true,
@@ -5154,6 +5365,9 @@ impl Item {
             Item::Comparator => 64,
             Item::RedstoneBlock => 64,
             Item::Observer => 64,
+            Item::Piston => 64,
+            Item::StickyPiston => 64,
+            Item::Obsidian => 64,
             Item::SeaPickle => 64,
             Item::Target => 64,
             Item::OakPressurePlate => 64,

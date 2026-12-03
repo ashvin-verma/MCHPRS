@@ -28,6 +28,7 @@ fn block_powered_mut(block: &mut Block) -> Option<&mut bool> {
         Block::RedstoneLamp { lit } => lit,
         Block::IronTrapdoor { powered, .. } => powered,
         Block::NoteBlock { powered, .. } => powered,
+        Block::Observer { powered, .. } => powered,
         _ => return block.get_pressure_plate_powered(),
     })
 }
@@ -177,6 +178,12 @@ impl Compiler {
             let start = Instant::now();
 
             backend.compile(graph, ticks, &options, monitor.clone());
+            let state = world.redstone_state();
+            backend.set_world_state(
+                world.parity(),
+                state.and_then(|s| s.clock),
+                state.map_or(&[][..], |s| &s.torch_toggles[..]),
+            );
 
             monitor.inc_progress();
             trace!("Backend compiled in {:?}", start.elapsed());
@@ -250,6 +257,28 @@ impl Compiler {
 
     pub fn has_pending_ticks(&mut self) -> bool {
         self.backend().has_pending_ticks()
+    }
+}
+
+/// Checks that redpiler can run the region exactly like the interpreted engine. Returns the
+/// first block it cannot compile (pistons and blocks they move); `Compiler::compile` panics on
+/// such a block.
+pub fn check_supported<W: World>(
+    world: &W,
+    bounds: (BlockPos, BlockPos),
+) -> Result<(), (BlockPos, &'static str)> {
+    let mut found = None;
+    mchprs_world::for_each_block_optimized(world, bounds.0, bounds.1, |pos| {
+        if found.is_none()
+            && let Some(what) =
+                passes::frontend_unsupported_block(world.get_block(pos))
+        {
+            found = Some((pos, what));
+        }
+    });
+    match found {
+        Some(f) => Err(f),
+        None => Ok(()),
     }
 }
 

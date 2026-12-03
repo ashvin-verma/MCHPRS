@@ -54,6 +54,23 @@ impl<W: World> Pass<W> for IdentifyNodes {
         for pos in second_pass {
             apply_annotations(graph, options, &first_pass, plot, pos);
         }
+
+        // A node an observer watches has an effect even if nothing reads its power, so the
+        // optimizer must keep it.
+        let observers: Vec<(BlockPos, BlockPos)> = graph
+            .node_indices()
+            .filter(|&idx| graph[idx].ty == NodeType::Observer)
+            .flat_map(|idx| graph[idx].block.iter().map(|&(pos, _)| pos).collect::<Vec<_>>())
+            .filter_map(|pos| match plot.get_block(pos) {
+                Block::Observer { facing, .. } => Some((pos, facing.offset_pos(pos, 1))),
+                _ => None,
+            })
+            .collect();
+        for (_, watched) in observers {
+            if let Some(&idx) = first_pass.get(&watched) {
+                graph[idx].is_output = true;
+            }
+        }
     }
 
     fn status_message(&self) -> &'static str {
@@ -82,6 +99,13 @@ fn for_pos<W: World>(
         return;
     }
 
+    if let Some(what) = unsupported_block(block) {
+        panic!(
+            "redpiler cannot compile {} (found at {}): its behaviour would differ from the              interpreted engine. Run this world on the interpreted engine              (mchprs_redstone::tick_world) instead; see PARITY.md.",
+            what, pos
+        );
+    }
+
     let Some((ty, state)) = identify_block(block, pos, world) else {
         return;
     };
@@ -90,7 +114,7 @@ fn for_pos<W: World>(
     let is_output = ty.is_normally_output()
         || matches!(block, Block::RedstoneWire(wire) if wire_dot_out && wire::is_dot(wire));
 
-    if ignore_wires && ty == NodeType::Wire && !(is_input | is_output) {
+    if ignore_wires && ty == NodeType::Wire && !(is_input | is_output) && !is_observed(world, pos) {
         return;
     }
 
@@ -153,6 +177,7 @@ fn identify_block<W: World>(
         Block::Lever { powered, .. } => (NodeType::Lever, NodeState::simple(powered)),
         Block::IronTrapdoor { powered, .. } => (NodeType::Trapdoor, NodeState::simple(powered)),
         Block::RedstoneBlock => (NodeType::Constant, NodeState::ss(15)),
+        Block::Observer { powered, .. } => (NodeType::Observer, NodeState::simple(powered)),
         Block::NoteBlock {
             instrument: _,
             note,
@@ -171,6 +196,25 @@ fn identify_block<W: World>(
         _ => return None,
     };
     Some((ty, state))
+}
+
+/// Blocks redpiler refuses to compile, with a description for the error message.
+pub fn unsupported_block(block: Block) -> Option<&'static str> {
+    match block {
+        Block::Piston { .. } | Block::StickyPiston { .. } => Some("a piston"),
+        Block::PistonHead { .. } => Some("a piston head"),
+        Block::MovingPiston { .. } => Some("a block moved by a piston"),
+        _ => None,
+    }
+}
+
+/// True if an observer watches `pos`.
+fn is_observed<W: World>(world: &W, pos: BlockPos) -> bool {
+    BlockFace::values().iter().any(|&face| {
+        let observer_pos = pos.offset(face);
+        matches!(world.get_block(observer_pos),
+            Block::Observer { facing, .. } if facing.offset_pos(observer_pos, 1) == pos)
+    })
 }
 
 fn apply_annotations<W: World>(

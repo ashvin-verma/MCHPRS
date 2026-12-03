@@ -32,6 +32,8 @@ pub enum NodeType {
         instrument: Instrument,
         note: u8,
     },
+    /// Fires a 1 rt pulse 1 rt after the node it watches (an `Observe` link) changes state.
+    Observer,
 }
 
 impl NodeType {
@@ -115,6 +117,8 @@ impl CompileNode {
 pub enum LinkType {
     Default,
     Side,
+    /// The target is an observer watching the source's block state. Carries no power.
+    Observe,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

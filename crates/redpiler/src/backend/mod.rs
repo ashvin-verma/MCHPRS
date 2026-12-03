@@ -7,7 +7,7 @@ use super::task_monitor::TaskMonitor;
 use super::CompilerOptions;
 use enum_dispatch::enum_dispatch;
 use mchprs_blocks::BlockPos;
-use mchprs_world::{TickEntry, World};
+use mchprs_world::{Parity, TickEntry, World};
 
 #[enum_dispatch]
 pub trait JITBackend {
@@ -30,6 +30,15 @@ pub trait JITBackend {
     fn set_pressure_plate(&mut self, pos: BlockPos, powered: bool);
     fn flush<W: World>(&mut self, world: &mut W, io_only: bool);
     fn reset<W: World>(&mut self, world: &mut W, io_only: bool);
+    /// Engine state taken from the world after `compile`: parity flags, the world clock and
+    /// the torch burnout history.
+    fn set_world_state(
+        &mut self,
+        _parity: Parity,
+        _clock: Option<u64>,
+        _torch_toggles: &[(BlockPos, u64)],
+    ) {
+    }
     fn has_pending_ticks(&self) -> bool;
     /// Inspect block for debugging
     fn inspect(&mut self, pos: BlockPos);

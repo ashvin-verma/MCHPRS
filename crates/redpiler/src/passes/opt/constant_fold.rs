@@ -47,6 +47,8 @@ fn fold_node(graph: &mut CompileGraph, idx: NodeIdx) -> bool {
                         .saturating_sub(edge.weight().ss),
                 )
             }
+            // An observer never folds (below); the link carries no power.
+            LinkType::Observe => {}
             LinkType::Side => {
                 side_power = side_power.max(
                     constant

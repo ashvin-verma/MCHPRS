@@ -1,5 +1,6 @@
 use super::node::NodeId;
 use super::*;
+use mchprs_redstone::{TORCH_MAX_TOGGLES, TORCH_RESTART_DELAY_RT};
 
 impl DirectBackend {
     // Benchmarks show that `tick_node` getting inlined into `tick` causes worse perf.
@@ -32,8 +33,24 @@ impl DirectBackend {
             }
             NodeType::Torch => {
                 let should_be_powered = !get_bool_input(node);
-                if node.powered != should_be_powered {
+                if let Some(now) = self.clock {
+                    self.torch_tick_burnout(node_id, should_be_powered, now);
+                } else if node.powered != should_be_powered {
                     self.set_node(node_id, should_be_powered, bool_to_ss(should_be_powered));
+                }
+            }
+            NodeType::Observer => {
+                if node.powered {
+                    self.set_node(node_id, false, 0);
+                } else {
+                    schedule_tick(
+                        &mut self.scheduler,
+                        node_id,
+                        node,
+                        1,
+                        TickPriority::Normal,
+                    );
+                    self.set_node(node_id, true, 15);
                 }
             }
             NodeType::Comparator {
@@ -63,6 +80,32 @@ impl DirectBackend {
                 }
             }
             _ => {} //unreachable!("Node {:?} should not be ticked!", node.ty),
+        }
+    }
+
+    /// Torch tick with burnout (`Parity::torch_burnout`).
+    fn torch_tick_burnout(&mut self, node_id: NodeId, should_be_powered: bool, now: u64) {
+        let toggles = self.torch_toggles.entry(node_id).or_default();
+        toggles.retain(|t| now - *t <= TORCH_TOGGLE_WINDOW_RT);
+        let recent = toggles.len();
+        let lit = self.nodes[node_id].powered;
+        if lit {
+            if !should_be_powered {
+                self.set_node(node_id, false, 0);
+                self.torch_toggles.get_mut(&node_id).unwrap().push(now);
+                if recent + 1 >= TORCH_MAX_TOGGLES {
+                    let node = &mut self.nodes[node_id];
+                    schedule_tick(
+                        &mut self.scheduler,
+                        node_id,
+                        node,
+                        TORCH_RESTART_DELAY_RT as usize,
+                        TickPriority::Normal,
+                    );
+                }
+            }
+        } else if should_be_powered && recent < TORCH_MAX_TOGGLES {
+            self.set_node(node_id, true, 15);
         }
     }
 }

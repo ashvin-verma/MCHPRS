@@ -4,7 +4,7 @@ pub mod testing;
 
 use mchprs_blocks::block_entities::BlockEntity;
 use mchprs_blocks::blocks::Block;
-use mchprs_blocks::BlockPos;
+use mchprs_blocks::{BlockFacing, BlockPos};
 use serde::{Deserialize, Serialize};
 use storage::Chunk;
 
@@ -25,6 +25,127 @@ pub struct TickEntry {
     pub ticks_left: u32,
     pub tick_priority: TickPriority,
     pub pos: BlockPos,
+}
+
+/// Opt-in behaviours that bring the redstone engines closer to vanilla Java Edition.
+///
+/// The default (`Parity::LEGACY`) is MCHPRS's historical behaviour, bit for bit. Each flag
+/// changes behaviour that existing builds may depend on, so they are all off by default.
+/// Both engines (the interpreted engine in `mchprs_redstone` and redpiler) read the flags
+/// from the world they run on. See `PARITY.md` at the repository root.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Parity {
+    /// Redstone torches burn out: the 8th turn-off within 30 rt (60 game ticks) leaves the
+    /// torch off and schedules a re-light check 80 rt (160 game ticks) later.
+    /// Needs a world clock: drive the world with `mchprs_redstone::tick_world`.
+    pub torch_burnout: bool,
+    /// Dust does not conduct to dust directly above or below it. Vanilla dust cannot rest on
+    /// dust, so a stack of two dust blocks is never vanilla; MCHPRS historically joined them.
+    pub no_stacked_dust: bool,
+}
+
+impl Parity {
+    /// MCHPRS's historical behaviour (the default).
+    pub const LEGACY: Parity = Parity {
+        torch_burnout: false,
+        no_stacked_dust: false,
+    };
+    /// Every parity behaviour on.
+    pub const VANILLA: Parity = Parity {
+        torch_burnout: true,
+        no_stacked_dust: true,
+    };
+}
+
+/// A piston action waiting for the block-event phase of a game tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlockEvent {
+    pub pos: BlockPos,
+    pub action: PistonAction,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PistonAction {
+    Extend,
+    Retract,
+    /// Retract while the head is still on its way out: the extension is cut short and a
+    /// sticky piston leaves its block behind.
+    RetractEarly,
+}
+
+/// A block on its way to a new position. The world holds a `moving_piston` block at `pos`
+/// until it lands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MovingBlock {
+    pub pos: BlockPos,
+    /// The block that lands at `pos` (block state id).
+    pub block: u32,
+    /// The facing of the piston that moves it.
+    pub facing: BlockFacing,
+    pub extending: bool,
+    /// The extending piston's head, or the base of a retracting piston: when a move is cut
+    /// short these vanish instead of landing.
+    pub is_piston_part: bool,
+    /// Game ticks of travel done (a move takes 2, and lands in the game tick after that).
+    pub travelled: u8,
+    /// The game tick of the last step of travel.
+    pub last_advanced: Option<u64>,
+}
+
+/// Which part of a game tick is running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TickPhase {
+    /// Between redstone ticks (player actions).
+    #[default]
+    Idle,
+    ScheduledTicks,
+    BlockEvents,
+    MovingBlocks,
+}
+
+/// Mutable engine state that is not block state: the clock, piston actions, blocks in motion
+/// and the torch burnout history. Worlds that hold one opt into the parity features
+/// (`World::redstone_state`).
+#[derive(Debug, Clone, Default)]
+pub struct RedstoneState {
+    pub parity: Parity,
+    /// Redstone ticks run so far by `mchprs_redstone::tick_world`; `None` until the first.
+    pub clock: Option<u64>,
+    /// True during the second (odd) game tick of a redstone tick.
+    pub odd_half: bool,
+    pub phase: TickPhase,
+    /// Positions whose pending scheduled tick falls on an odd game tick. Only pistons create
+    /// these: a block landing on an even game tick can queue a piston action that runs on the
+    /// odd one, and so on.
+    pub odd_ticks: Vec<BlockPos>,
+    /// Piston actions waiting for the next block-event phase.
+    pub block_events: Vec<BlockEvent>,
+    /// Blocks in motion, in the order their moves started.
+    pub moving_blocks: Vec<MovingBlock>,
+    /// Torch turn-offs: position and clock value.
+    pub torch_toggles: Vec<(BlockPos, u64)>,
+    /// Check every group of scheduled ticks that share a game tick and a priority for a race
+    /// (`mchprs_redstone::race`). Costs a copy of the pending tick list per group.
+    pub check_races: bool,
+    /// Races found while `check_races` was on.
+    pub races: Vec<Race>,
+}
+
+/// Scheduled ticks that fall in the same game tick with the same priority, and whose outcome
+/// depends on the order they run in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Race {
+    pub game_tick: u64,
+    pub priority: TickPriority,
+    /// The ticking blocks, in the order they were scheduled.
+    pub positions: Vec<BlockPos>,
+}
+
+impl RedstoneState {
+    /// The current game tick (two per redstone tick).
+    pub fn game_tick(&self) -> u64 {
+        2 * self.clock.unwrap_or(0) + self.odd_half as u64
+    }
 }
 
 pub trait World: 'static {
@@ -70,6 +191,27 @@ pub trait World: 'static {
 
     /// Returns true if there is a tick entry with `pos`
     fn pending_tick_at(&mut self, pos: BlockPos) -> bool;
+
+    /// The world's engine state, if it keeps one. Worlds without one run with
+    /// `Parity::LEGACY` and cannot run pistons.
+    fn redstone_state(&self) -> Option<&RedstoneState> {
+        None
+    }
+
+    fn redstone_state_mut(&mut self) -> Option<&mut RedstoneState> {
+        None
+    }
+
+    /// The parity flags the engines run with.
+    fn parity(&self) -> Parity {
+        self.redstone_state().map_or(Parity::LEGACY, |s| s.parity)
+    }
+
+    /// The pending tick list, for worlds that keep one in a `Vec` (used by
+    /// `mchprs_redstone::tick_world`).
+    fn tick_entries_mut(&mut self) -> Option<&mut Vec<TickEntry>> {
+        None
+    }
 
     fn is_cursed(&self) -> bool {
         false

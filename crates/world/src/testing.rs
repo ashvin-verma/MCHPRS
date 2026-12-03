@@ -1,4 +1,4 @@
-use crate::{storage::Chunk, TickEntry, TickPriority, World};
+use crate::{storage::Chunk, RedstoneState, TickEntry, TickPriority, World};
 use mchprs_blocks::{block_entities::BlockEntity, BlockPos};
 
 /// A reference world implementation used for testing.
@@ -12,6 +12,8 @@ pub struct TestWorld {
     pub y_size: i32,
     /// The size in chunks on the Z azis.
     pub z_size: i32,
+    /// Engine state: parity flags, clock, block events, moving blocks.
+    pub redstone: RedstoneState,
 }
 
 impl TestWorld {
@@ -29,6 +31,7 @@ impl TestWorld {
             x_size,
             y_size,
             z_size,
+            redstone: RedstoneState::default(),
         }
     }
 
@@ -121,5 +124,17 @@ impl World for TestWorld {
 
     fn pending_tick_at(&mut self, pos: BlockPos) -> bool {
         self.to_be_ticked.iter().any(|e| e.pos == pos)
+    }
+
+    fn redstone_state(&self) -> Option<&RedstoneState> {
+        Some(&self.redstone)
+    }
+
+    fn redstone_state_mut(&mut self) -> Option<&mut RedstoneState> {
+        Some(&mut self.redstone)
+    }
+
+    fn tick_entries_mut(&mut self) -> Option<&mut Vec<TickEntry>> {
+        Some(&mut self.to_be_ticked)
     }
 }

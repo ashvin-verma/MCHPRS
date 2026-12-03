@@ -59,6 +59,7 @@ noop_block_transform!(
     ComparatorMode,
     Instrument,
     SlabType,
+    PistonType,
 );
 
 impl BlockTransform for BlockDirection {

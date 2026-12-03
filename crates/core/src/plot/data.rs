@@ -50,6 +50,7 @@ static EMPTY_PLOT: LazyLock<PlotData> = LazyLock::new(|| {
             chunks,
             to_be_ticked: Vec::new(),
             packet_senders: Vec::new(),
+            redstone: Default::default(),
         };
         let chunk_data: Vec<ChunkData> = world.chunks.iter_mut().map(ChunkData::new).collect();
         PlotData {

@@ -224,6 +224,7 @@ impl SSRangeAnalysis {
             let acc = match link.ty {
                 LinkType::Default => &mut default_range,
                 LinkType::Side => &mut side_range,
+                LinkType::Observe => continue,
             };
             reduce_range(acc, src_range);
         }
@@ -310,6 +311,7 @@ impl SSRangeAnalysis {
                 }
             }
             NodeType::Wire => default_range,
+            NodeType::Observer => SSRange::FULL,
             _ => unreachable!("evaluate node ty: {:?}", ty),
         }
     }
@@ -326,6 +328,7 @@ impl SSRangeAnalysis {
             NodeType::Torch => SSRange::constant(15),
             NodeType::Constant => SSRange::constant(state.output_strength),
             NodeType::Button | NodeType::Lever | NodeType::PressurePlate => SSRange::FULL,
+            NodeType::Observer => SSRange::FULL,
         }
     }
 }

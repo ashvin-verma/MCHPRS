@@ -11,9 +11,10 @@ struct RedpilerInstance {
 }
 
 impl RedpilerInstance {
-    fn new(world: &TestWorld, variant: BackendVariant) -> RedpilerInstance {
+    fn new(world: &TestWorld, variant: BackendVariant, optimize: bool) -> RedpilerInstance {
         let options = CompilerOptions {
             backend_variant: variant,
+            optimize,
             ..Default::default()
         };
         let mut compiler = Compiler::default();
@@ -32,6 +33,8 @@ impl RedpilerInstance {
 pub enum TestBackend {
     Redstone,
     Redpiler(BackendVariant),
+    /// Redpiler with optimization passes (wires are folded into links).
+    RedpilerOptimized(BackendVariant),
 }
 
 pub struct BackendRunner {
@@ -47,7 +50,11 @@ impl BackendRunner {
                 redpiler: None,
             },
             TestBackend::Redpiler(variant) => BackendRunner {
-                redpiler: Some(RedpilerInstance::new(&world, variant)),
+                redpiler: Some(RedpilerInstance::new(&world, variant, false)),
+                world,
+            },
+            TestBackend::RedpilerOptimized(variant) => BackendRunner {
+                redpiler: Some(RedpilerInstance::new(&world, variant, true)),
                 world,
             },
         }
@@ -60,16 +67,49 @@ impl BackendRunner {
             return;
         }
 
-        self.world
-            .to_be_ticked
-            .sort_by_key(|e| (e.ticks_left, e.tick_priority));
-        for pending in &mut self.world.to_be_ticked {
-            pending.ticks_left = pending.ticks_left.saturating_sub(1);
+        mchprs_redstone::tick_world(&mut self.world);
+    }
+
+    pub fn tickn(&mut self, n: usize) {
+        for _ in 0..n {
+            self.tick();
         }
-        while self.world.to_be_ticked.first().map_or(1, |e| e.ticks_left) == 0 {
-            let entry = self.world.to_be_ticked.remove(0);
-            mchprs_redstone::tick(self.world.get_block(entry.pos), &mut self.world, entry.pos);
+    }
+
+    pub fn is_redpiler(&self) -> bool {
+        self.redpiler.is_some()
+    }
+
+    pub fn world(&self) -> &TestWorld {
+        &self.world
+    }
+
+    pub fn block(&self, pos: BlockPos) -> Block {
+        self.world.get_block(pos)
+    }
+
+    /// Powered/lit state of a component (panics for blocks without one).
+    pub fn powered(&self, pos: BlockPos) -> bool {
+        is_block_powered(self.world.get_block(pos))
+            .unwrap_or_else(|| panic!("no powered state at {}: {:?}", pos, self.block(pos)))
+    }
+
+    /// Power level of the dust at `pos`.
+    pub fn wire_power(&self, pos: BlockPos) -> u8 {
+        match self.world.get_block(pos) {
+            Block::RedstoneWire(wire) => wire.power,
+            other => panic!("no wire at {}: {:?}", pos, other),
         }
+    }
+
+    /// `f(self)` before the first tick and after each of `n` ticks.
+    pub fn trace<T>(&mut self, n: usize, mut f: impl FnMut(&Self) -> T) -> Vec<T> {
+        let mut v = vec![f(self)];
+        for _ in 0..n {
+            self.tick();
+            v.push(f(self));
+        }
+        v
     }
 
     pub fn use_block(&mut self, pos: BlockPos) {
@@ -120,10 +160,12 @@ fn is_block_powered(block: Block) -> Option<bool> {
         Block::RedstoneLamp { lit } => lit,
         Block::IronTrapdoor { powered, .. } => powered,
         Block::NoteBlock { powered, .. } => powered,
+        Block::Observer { powered, .. } => powered,
         _ => return None,
     })
 }
 
+#[allow(unused_macros)]
 macro_rules! test_all_backends {
     ($name:ident) => {
         paste::paste! {
@@ -134,7 +176,56 @@ macro_rules! test_all_backends {
         }
     };
 }
+#[allow(unused_imports)]
 pub(crate) use test_all_backends;
+
+/// Like `test_all_backends`, plus redpiler with optimizations.
+#[allow(unused_macros)]
+macro_rules! test_all_backends_opt {
+    ($name:ident) => {
+        paste::paste! {
+            #[test]
+            fn [< $name _redstone >]() { $name(TestBackend::Redstone) }
+            #[test]
+            fn [< $name _rp_direct >]() { $name(TestBackend::Redpiler(::mchprs_redpiler::BackendVariant::Direct)) }
+            #[test]
+            fn [< $name _rp_direct_opt >]() { $name(TestBackend::RedpilerOptimized(::mchprs_redpiler::BackendVariant::Direct)) }
+        }
+    };
+}
+#[allow(unused_imports)]
+pub(crate) use test_all_backends_opt;
+
+/// Updates every non-air block in the world, then runs the interpreted engine until nothing
+/// is scheduled (at most `max` ticks). Use it before handing a hand-built world to a runner:
+/// redpiler compiles the world's current state and does not settle it.
+#[allow(dead_code)]
+pub fn settle(world: &mut TestWorld, max: usize) {
+    let max_pos = BlockPos::new(
+        world.x_size * 16 - 1,
+        world.y_size * 16 - 1,
+        world.z_size * 16 - 1,
+    );
+    let mut positions = Vec::new();
+    mchprs_world::for_each_block_optimized(world, BlockPos::new(0, 0, 0), max_pos, |pos| {
+        positions.push(pos)
+    });
+    for pos in positions {
+        let block = world.get_block(pos);
+        if !matches!(block, Block::Air) {
+            mchprs_redstone::update(block, world, pos);
+        }
+    }
+    for _ in 0..max {
+        if world.to_be_ticked.is_empty()
+            && world.redstone.block_events.is_empty()
+            && world.redstone.moving_blocks.is_empty()
+        {
+            return;
+        }
+        mchprs_redstone::tick_world(world);
+    }
+}
 
 /// Helper function to create a BlockPos
 pub fn pos(x: i32, y: i32, z: i32) -> BlockPos {

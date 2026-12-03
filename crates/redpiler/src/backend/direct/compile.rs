@@ -62,6 +62,8 @@ fn compile_node(
                 side_input_count += 1;
                 side_inputs.ss_counts[ss as usize] += 1;
             }
+            // Observers are told about changes separately; the link carries no power.
+            LinkType::Observe => {}
         }
     }
     stats.default_link_count += default_input_count;
@@ -73,9 +75,11 @@ fn compile_node(
     side_inputs.ss_counts[0] += (MAX_INPUTS - side_input_count) as u8;
 
     use crate::compile_graph::NodeType as CNodeType;
+    let mut observe_links: u16 = 0;
     let fwd_link_range = if node.ty != CNodeType::Constant {
         let new_links = graph
             .edges(node_idx, Direction::Outgoing)
+            .filter(|edge| edge.weight().ty != LinkType::Observe)
             .sorted_by_key(|edge| nodes_map[&edge.target()])
             .into_group_map_by(|edge| std::mem::discriminant(&graph[edge.target()].ty))
             .into_values()
@@ -90,7 +94,20 @@ fn compile_node(
                 let weight = edge.weight();
                 ForwardLink::new(target_id, weight.ty == LinkType::Side, weight.ss)
             });
-        forward_links.extend(new_links)
+        // Observer links go last, so the power links stay one contiguous slice.
+        let observers = graph
+            .edges(node_idx, Direction::Outgoing)
+            .filter(|edge| edge.weight().ty == LinkType::Observe)
+            .map(|edge| nodes_map[&edge.target()])
+            .sorted()
+            .map(|idx| {
+                assert!(idx < nodes_len);
+                observe_links += 1;
+                // Safety: bounds checked
+                ForwardLink::observe(unsafe { NodeId::from_index(idx) })
+            })
+            .collect::<Vec<_>>();
+        forward_links.extend(new_links.chain(observers))
     } else {
         Default::default()
     };
@@ -121,6 +138,7 @@ fn compile_node(
         CNodeType::Trapdoor => NodeType::Trapdoor,
         CNodeType::Wire => NodeType::Wire,
         CNodeType::Constant => NodeType::Constant,
+        CNodeType::Observer => NodeType::Observer,
         CNodeType::NoteBlock { instrument, note } => {
             let noteblock_id = noteblock_info.len().try_into().unwrap();
             noteblock_info.push((
@@ -137,6 +155,7 @@ fn compile_node(
         default_inputs,
         side_inputs,
         fwd_link_range,
+        observe_links,
         powered: node.state.powered,
         output_power: node.state.output_strength,
         locked: node.state.repeater_locked,

@@ -158,6 +158,14 @@ impl BlockTransform for RedstoneWire {
     }
 }
 
+/// Whether a piston head or moving piston belongs to a sticky piston.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum PistonType {
+    #[default]
+    Normal,
+    Sticky,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum TrapdoorHalf {
     #[default]

@@ -57,6 +57,11 @@ blocks:
   "minecraft:comparator": "prop_struct,item"
   "minecraft:redstone_block": "transparent,cube,simple_item"
   "minecraft:observer": "item"
+  "minecraft:piston": "transparent,item"
+  "minecraft:sticky_piston": "transparent,item"
+  "minecraft:piston_head": "transparent"
+  "minecraft:moving_piston": "transparent"
+  "minecraft:obsidian": "solid,cube,simple_item,stone"
   "minecraft:sea_pickle": "item"
   "minecraft:target": "solid,cube,item"
   "minecraft:oak_pressure_plate": "item,wood"
@@ -231,6 +236,9 @@ prop_types:
   ComparatorMode:
     - compare
     - subtract
+  PistonType:
+    - normal
+    - sticky
 
 # Items defined here are those that could not have been defined by the block `item` or
 # `simple_item` attributes. This is either because the item has a non-standard stack

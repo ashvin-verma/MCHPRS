@@ -1,6 +1,6 @@
 use mchprs_world::TickPriority;
 
-use super::node::{NodeId, NodeType};
+use super::node::{ForwardLinks, NodeId, NodeType};
 use super::*;
 
 #[inline(always)]
@@ -8,9 +8,12 @@ pub(super) fn update_node(
     scheduler: &mut TickScheduler,
     events: &mut Vec<Event>,
     nodes: &mut Nodes,
+    forward_links: &ForwardLinks,
     node_id: NodeId,
 ) {
     let node = &mut nodes[node_id];
+    // Set when the node's block state changes here, for observers watching it.
+    let mut state_changed = false;
 
     match node.ty {
         NodeType::Repeater {
@@ -20,21 +23,20 @@ pub(super) fn update_node(
             let should_be_locked = get_bool_side(node);
             if should_be_locked != node.locked {
                 set_node_locked(node, should_be_locked);
+                state_changed = true;
             }
-            if node.locked || node.pending_tick {
-                return;
-            }
-
-            let should_be_powered = get_bool_input(node);
-            if should_be_powered != node.powered {
-                let priority = if facing_diode {
-                    TickPriority::Highest
-                } else if !should_be_powered {
-                    TickPriority::Higher
-                } else {
-                    TickPriority::High
-                };
-                schedule_tick(scheduler, node_id, node, delay as usize, priority);
+            if !(node.locked || node.pending_tick) {
+                let should_be_powered = get_bool_input(node);
+                if should_be_powered != node.powered {
+                    let priority = if facing_diode {
+                        TickPriority::Highest
+                    } else if !should_be_powered {
+                        TickPriority::Higher
+                    } else {
+                        TickPriority::High
+                    };
+                    schedule_tick(scheduler, node_id, node, delay as usize, priority);
+                }
             }
         }
         NodeType::Torch => {
@@ -78,12 +80,14 @@ pub(super) fn update_node(
                 schedule_tick(scheduler, node_id, node, 2, TickPriority::Normal);
             } else if !lit && should_be_lit {
                 set_node(node, true);
+                state_changed = true;
             }
         }
         NodeType::Trapdoor => {
             let should_be_powered = get_bool_input(node);
             if node.powered != should_be_powered {
                 set_node(node, should_be_powered);
+                state_changed = true;
             }
         }
         NodeType::Wire => {
@@ -91,17 +95,23 @@ pub(super) fn update_node(
             if node.output_power != input_power {
                 node.output_power = input_power;
                 node.changed = true;
+                state_changed = true;
             }
         }
         NodeType::NoteBlock { noteblock_id } => {
             let should_be_powered = get_bool_input(node);
             if node.powered != should_be_powered {
                 set_node(node, should_be_powered);
+                state_changed = true;
                 if should_be_powered {
                     events.push(Event::NoteBlockPlay { noteblock_id });
                 }
             }
         }
         _ => {} // unreachable!("Node {:?} should not be updated!", node.ty),
+    }
+
+    if state_changed && node.observe_links != 0 {
+        notify_observers(scheduler, nodes, forward_links, node_id);
     }
 }

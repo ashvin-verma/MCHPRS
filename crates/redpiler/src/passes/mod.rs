@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use tracing::{debug, trace};
 
+pub(crate) use frontend::identify_nodes::unsupported_block as frontend_unsupported_block;
 use analysis::*;
 use frontend::*;
 use misc::*;

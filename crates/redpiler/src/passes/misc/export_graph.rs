@@ -27,6 +27,7 @@ fn convert_node(
             ty: match weight.ty {
                 CLinkType::Default => LinkType::Default,
                 CLinkType::Side => LinkType::Side,
+                CLinkType::Observe => LinkType::Observe,
             },
             weight: weight.ss,
             to: idx,
@@ -66,6 +67,7 @@ fn convert_node(
             CNodeType::Wire => NodeType::Wire,
             CNodeType::Constant => NodeType::Constant,
             CNodeType::NoteBlock { .. } => NodeType::NoteBlock,
+            CNodeType::Observer => NodeType::Observer,
         },
         block: node
             .block

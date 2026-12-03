@@ -77,7 +77,7 @@ pub fn on_neighbor_updated(mut wire: RedstoneWire, world: &mut impl World, pos: 
 
     if wire.power != new_power {
         wire.power = new_power;
-        world.set_block(pos, Block::RedstoneWire(wire));
+        crate::set_block(world, pos, Block::RedstoneWire(wire));
         RedstoneWireTurbo::update_surrounding_neighbors(world, pos);
     }
 }
@@ -222,10 +222,14 @@ fn calculate_power(world: &impl World, pos: BlockPos) -> u8 {
 
     let up_pos = pos.offset(BlockFace::Top);
     let up_block = world.get_block(up_pos);
+    // Vanilla dust never rests on dust, so it never conducts vertically.
+    let stacked_dust_conducts = !world.parity().no_stacked_dust;
 
     for side in &BlockFace::values() {
         let neighbor_pos = pos.offset(*side);
-        wire_power = max_wire_power(wire_power, world, neighbor_pos);
+        if stacked_dust_conducts || side.is_horizontal() {
+            wire_power = max_wire_power(wire_power, world, neighbor_pos);
+        }
         let neighbor = world.get_block(neighbor_pos);
         block_power = block_power.max(super::get_redstone_power_no_dust(
             neighbor,
