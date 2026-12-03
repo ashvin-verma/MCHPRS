@@ -606,12 +606,14 @@ fn moved_observer_fires() {
 
 #[test]
 fn redpiler_check_supported_reports_pistons() {
-    // Redpiler runs pistons whose moves cannot affect compiled blocks (tests/pistons.rs) and
-    // refuses the others.
+    // Redpiler runs pistons (tests/pistons.rs), except pistons that can move pistons and a
+    // few other cases (PARITY.md, section 5).
     let bounds = (pos(0, 0, 0), pos(31, 15, 31));
     assert_eq!(mchprs_redpiler::check_supported(&piston_world(true), bounds), Ok(()));
     let mut w = piston_world(true);
     w.set_block(pos(3, 1, 2), Block::RedstoneBlock {});
+    assert_eq!(mchprs_redpiler::check_supported(&w, bounds), Ok(()));
+    w.set_block(pos(4, 1, 2), piston(false, BlockFacing::South));
     assert!(mchprs_redpiler::check_supported(&w, bounds).is_err());
     assert_eq!(mchprs_redpiler::check_supported(&observer_world(), bounds), Ok(()));
 }

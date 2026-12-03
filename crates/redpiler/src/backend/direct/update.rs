@@ -120,7 +120,17 @@ pub(super) fn update_node(
         _ => {} // unreachable!("Node {:?} should not be updated!", node.ty),
     }
 
-    if state_changed && node.observe_links != 0 {
-        notify_observers(scheduler, nodes, forward_links, node_id);
+    if state_changed && node.tail_links != 0 {
+        // Of these, only dust gives its neighbours block updates when it changes.
+        let updates = matches!(node.ty, NodeType::Wire);
+        notify_node_tail(
+            scheduler,
+            piston_requests,
+            nodes,
+            forward_links,
+            node_id,
+            true,
+            updates,
+        );
     }
 }

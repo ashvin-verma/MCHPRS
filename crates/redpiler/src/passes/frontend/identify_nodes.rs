@@ -60,7 +60,13 @@ impl<W: World> Pass<W> for IdentifyNodes {
         let observers: Vec<(BlockPos, BlockPos)> = graph
             .node_indices()
             .filter(|&idx| graph[idx].ty == NodeType::Observer)
-            .flat_map(|idx| graph[idx].block.iter().map(|&(pos, _)| pos).collect::<Vec<_>>())
+            .flat_map(|idx| {
+                graph[idx]
+                    .block
+                    .iter()
+                    .map(|&(pos, _)| pos)
+                    .collect::<Vec<_>>()
+            })
             .filter_map(|pos| match plot.get_block(pos) {
                 Block::Observer { facing, .. } => Some((pos, facing.offset_pos(pos, 1))),
                 _ => None,

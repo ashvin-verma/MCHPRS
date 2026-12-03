@@ -156,10 +156,21 @@ impl Compiler {
             )
         });
         let input = CompilerInput { world, bounds };
+        // Dynamic pistons search inputs again at run time, block by block: they need every
+        // component as a node, so the optimizations that fold or merge nodes stay off.
+        let mut pass_options = options.clone();
+        if pistons.dynamic && pass_options.optimize {
+            warn!("redpiler: pistons that move compiled blocks; compiling without optimizations");
+            pass_options.optimize = false;
+        }
         let registry = PassRegistry::default();
-        let pass_pipeline = passes::build_pass_pipeline::<W>(&registry, &options);
-        let graph =
-            pass_pipeline.run_passes(&options, &input, CompileGraph::default(), monitor.clone());
+        let pass_pipeline = passes::build_pass_pipeline::<W>(&registry, &pass_options);
+        let graph = pass_pipeline.run_passes(
+            &pass_options,
+            &input,
+            CompileGraph::default(),
+            monitor.clone(),
+        );
 
         if monitor.cancelled() {
             return;

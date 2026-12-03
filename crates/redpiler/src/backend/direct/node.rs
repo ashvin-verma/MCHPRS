@@ -20,11 +20,11 @@ impl NodeId {
 // but at least some type system protection is better than none.
 #[derive(Default)]
 pub struct Nodes {
-    pub nodes: Box<[Node]>,
+    pub nodes: Vec<Node>,
 }
 
 impl Nodes {
-    pub fn new(nodes: Box<[Node]>) -> Nodes {
+    pub fn new(nodes: Vec<Node>) -> Nodes {
         Nodes { nodes }
     }
 
@@ -36,6 +36,16 @@ impl Nodes {
         }
     }
 
+    /// Adds a node (pistons insert nodes for blocks they move).
+    pub fn push(&mut self, node: Node) -> NodeId {
+        self.nodes.push(node);
+        NodeId((self.nodes.len() - 1) as u32)
+    }
+
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
     pub fn inner(&self) -> &[Node] {
         &self.nodes
     }
@@ -44,7 +54,7 @@ impl Nodes {
         &mut self.nodes
     }
 
-    pub fn into_inner(self) -> Box<[Node]> {
+    pub fn into_inner(self) -> Vec<Node> {
         self.nodes
     }
 }
@@ -85,6 +95,20 @@ impl ForwardLink {
         Self {
             data: (id.index() as u32) << 5 | 0b11111,
         }
+    }
+
+    /// A link to a piston whose block updates come from the source node's state changes.
+    pub fn update(id: NodeId) -> Self {
+        assert!(id.index() < (1 << 27));
+        Self {
+            data: (id.index() as u32) << 5 | 0b01111,
+        }
+    }
+
+    /// For links in the tail (see [`Node::tail_links`]): a piston update link, not an
+    /// observer link.
+    pub fn is_update(self) -> bool {
+        self.data & 0b11111 == 0b01111
     }
 
     pub fn node(self) -> NodeId {
@@ -146,6 +170,10 @@ impl ForwardLinks {
     pub fn clear(&mut self) {
         self.links.clear();
     }
+
+    pub fn len(&self) -> usize {
+        self.links.len()
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -177,10 +205,12 @@ pub enum NodeType {
     Piston {
         by_input: bool,
     },
+    /// A node whose block a piston moved away or destroyed.
+    Removed,
 }
 
 #[repr(align(16))]
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct NodeInput {
     pub ss_counts: [u8; 16],
 }
@@ -210,8 +240,9 @@ pub struct Node {
     pub side_inputs: NodeInput,
 
     pub fwd_link_range: ForwardLinkRange,
-    /// The last `observe_links` links of `fwd_link_range` go to observers watching this node.
-    pub observe_links: u16,
+    /// The last `tail_links` links of `fwd_link_range` carry no power: they go to observers
+    /// watching this node and to pistons this node gives block updates to.
+    pub tail_links: u16,
 
     pub is_io: bool,
 

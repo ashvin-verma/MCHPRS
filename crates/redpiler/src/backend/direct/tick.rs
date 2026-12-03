@@ -43,13 +43,7 @@ impl DirectBackend {
                 if node.powered {
                     self.set_node(node_id, false, 0);
                 } else {
-                    schedule_tick(
-                        &mut self.scheduler,
-                        node_id,
-                        node,
-                        1,
-                        TickPriority::Normal,
-                    );
+                    schedule_tick(&mut self.scheduler, node_id, node, 1, TickPriority::Normal);
                     self.set_node(node_id, true, 15);
                 }
             }
@@ -66,6 +60,17 @@ impl DirectBackend {
                 let new_strength = calculate_comparator_output(mode, input_power, side_input_power);
                 if new_strength != old_strength {
                     self.set_node(node_id, new_strength > 0, new_strength);
+                } else if mode == ComparatorMode::Compare && node.tail_links != 0 {
+                    // A comparing comparator updates its neighbours on every tick.
+                    notify_node_tail(
+                        &mut self.scheduler,
+                        &mut self.piston_requests,
+                        &mut self.nodes,
+                        &self.forward_links,
+                        node_id,
+                        false,
+                        true,
+                    );
                 }
             }
             NodeType::Lamp => {
@@ -79,6 +84,7 @@ impl DirectBackend {
                     self.set_node(node_id, false, 0);
                 }
             }
+            NodeType::Removed => self.tick_removed(node_id),
             _ => {} //unreachable!("Node {:?} should not be ticked!", node.ty),
         }
     }

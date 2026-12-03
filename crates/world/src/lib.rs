@@ -221,7 +221,7 @@ pub trait World: 'static {
     /// that `mchprs_redstone::update` must leave it alone. Redpiler answers true here while it
     /// runs pistons with the interpreted piston code on its own copy of the world; ordinary
     /// worlds never do.
-    fn handles_update(&self, _pos: BlockPos) -> bool {
+    fn handles_update(&mut self, _pos: BlockPos) -> bool {
         false
     }
 

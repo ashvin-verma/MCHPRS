@@ -75,7 +75,7 @@ fn compile_node(
     side_inputs.ss_counts[0] += (MAX_INPUTS - side_input_count) as u8;
 
     use crate::compile_graph::NodeType as CNodeType;
-    let mut observe_links: u16 = 0;
+    let mut tail_links: u16 = 0;
     let fwd_link_range = if node.ty != CNodeType::Constant {
         let new_links = graph
             .edges(node_idx, Direction::Outgoing)
@@ -102,7 +102,7 @@ fn compile_node(
             .sorted()
             .map(|idx| {
                 assert!(idx < nodes_len);
-                observe_links += 1;
+                tail_links += 1;
                 // Safety: bounds checked
                 ForwardLink::observe(unsafe { NodeId::from_index(idx) })
             })
@@ -156,7 +156,7 @@ fn compile_node(
         default_inputs,
         side_inputs,
         fwd_link_range,
-        observe_links,
+        tail_links,
         powered: node.state.powered,
         output_power: node.state.output_strength,
         locked: node.state.repeater_locked,

@@ -19,6 +19,12 @@
 //! 3. *Nothing observes the move.* No observer faces the piston or a sweep position.
 //!
 //! Pistons may not move other pistons, and two pistons' lines may not overlap.
+//!
+//! **Dynamic pistons.** When some piston is not an actuator, every piston runs in the dynamic
+//! tier: moves edit the backend's graph (nodes for moved blocks are removed and inserted, and
+//! the links of every node whose inputs depend on a changed position are searched again), and
+//! pistons get block updates exactly when the interpreted engine would give them, which makes
+//! quasi-connectivity and BUDs work. See `backend::direct::pistons`.
 
 use mchprs_blocks::blocks::Block;
 use mchprs_blocks::{BlockFace, BlockFacing, BlockPos};
@@ -32,6 +38,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub enum Tier {
     /// Moves cannot change the graph: the piston reacts to changes of its power.
     Actuator,
+    /// Moves edit the graph; the piston reacts to the block updates the interpreted engine
+    /// would give it.
+    Dynamic,
 }
 
 #[derive(Debug, Clone)]
@@ -48,6 +57,10 @@ pub struct PistonSite {
 #[derive(Debug, Clone, Default)]
 pub struct PistonPlan {
     pub sites: Vec<PistonSite>,
+    /// The pistons run in the dynamic tier (all of them).
+    pub dynamic: bool,
+    /// Dynamic tier: every position whose block a piston can change (the bases excluded).
+    pub mutable: FxHashSet<BlockPos>,
 }
 
 impl PistonPlan {
@@ -184,8 +197,35 @@ fn in_bounds(bounds: (BlockPos, BlockPos), p: BlockPos) -> bool {
     p.x >= lo.x && p.y >= lo.y && p.z >= lo.z && p.x <= hi.x && p.y <= hi.y && p.z <= hi.z
 }
 
-/// Finds the pistons in `bounds` and decides how redpiler runs each, or refuses the region.
+/// A piston base found in the region: position, sticky, extended, facing.
+type Found = (BlockPos, bool, bool, BlockFacing);
+
+/// Finds the pistons in `bounds` and decides how redpiler runs them, or refuses the region.
+///
+/// If every piston is an actuator (see the module docs), the plan is an actuator plan: the
+/// graph never changes and redpiler's optimizations stay on. Otherwise every piston runs in
+/// the dynamic tier: the backend edits its graph when blocks move, and gives pistons block
+/// updates exactly when the interpreted engine would. The dynamic tier refuses pistons that
+/// can move other pistons, note blocks next to blocks pistons move, and moves at the edge of
+/// the region.
 pub fn analyze<W: World>(world: &W, bounds: (BlockPos, BlockPos)) -> Result<PistonPlan, Refusal> {
+    let found = find(world, bounds)?;
+    if found.is_empty() {
+        return Ok(PistonPlan::default());
+    }
+    match actuator_plan(world, bounds, &found) {
+        Ok(plan) => Ok(plan),
+        Err(_) => dynamic_plan(world, bounds, &found),
+    }
+}
+
+/// Why the pistons of the region are not all actuators (`None`: they are, or there are none).
+pub fn why_not_actuators<W: World>(world: &W, bounds: (BlockPos, BlockPos)) -> Option<Refusal> {
+    let found = find(world, bounds).ok()?;
+    actuator_plan(world, bounds, &found).err()
+}
+
+fn find<W: World>(world: &W, bounds: (BlockPos, BlockPos)) -> Result<Vec<Found>, Refusal> {
     let mut found = Vec::new();
     let mut moving = None;
     let mut heads = Vec::new();
@@ -200,17 +240,15 @@ pub fn analyze<W: World>(world: &W, bounds: (BlockPos, BlockPos)) -> Result<Pist
     if let Some(pos) = moving {
         return Err((pos, "a block moved by a piston"));
     }
-    let mut plan = PistonPlan::default();
     if found.is_empty() && heads.is_empty() {
-        return Ok(plan);
+        return Ok(Vec::new());
     }
-    let state = world.redstone_state();
     let first = found
         .first()
         .or(heads.first().map(|(p, _)| p))
         .copied()
         .unwrap();
-    let Some(state) = state else {
+    let Some(state) = world.redstone_state() else {
         return Err((first, "a piston in a world without engine state"));
     };
     if let Some(e) = state.block_events.first() {
@@ -226,9 +264,8 @@ pub fn analyze<W: World>(world: &W, bounds: (BlockPos, BlockPos)) -> Result<Pist
             return Err((head, "a piston head without its piston"));
         }
     }
-
-    let mut lines: FxHashMap<BlockPos, Vec<BlockPos>> = FxHashMap::default();
-    for &pos in &found {
+    let mut sites = Vec::new();
+    for pos in found {
         let (sticky, extended, facing) = piston::piston_parts(world.get_block(pos)).unwrap();
         let head = facing.offset_pos(pos, 1);
         if extended
@@ -236,6 +273,20 @@ pub fn analyze<W: World>(world: &W, bounds: (BlockPos, BlockPos)) -> Result<Pist
         {
             return Err((pos, "an extended piston without its head"));
         }
+        sites.push((pos, sticky, extended, facing));
+    }
+    Ok(sites)
+}
+
+fn actuator_plan<W: World>(
+    world: &W,
+    bounds: (BlockPos, BlockPos),
+    found: &[Found],
+) -> Result<PistonPlan, Refusal> {
+    let mut plan = PistonPlan::default();
+    let mut lines: FxHashMap<BlockPos, Vec<BlockPos>> = FxHashMap::default();
+    for &(pos, sticky, extended, facing) in found {
+        let head = facing.offset_pos(pos, 1);
         let powered = piston::is_powered(world, pos, facing);
         if powered != extended && !(powered && !piston::can_extend(world, pos, facing)) {
             return Err((pos, "a piston waiting for a block update (BUD)"));
@@ -328,6 +379,106 @@ pub fn analyze<W: World>(world: &W, bounds: (BlockPos, BlockPos)) -> Result<Pist
     for site in &plan.sites {
         if let Some(&p) = lines[&site.pos].iter().find(|p| bases.contains(p)) {
             return Err((p, "a piston that another piston can move"));
+        }
+    }
+    Ok(plan)
+}
+
+/// Blocks no piston can ever move or destroy.
+fn never_moves(world: &impl World, pos: BlockPos, facing: BlockFacing) -> bool {
+    let block = world.get_block(pos);
+    !matches!(block, Block::PistonHead { .. } | Block::Air)
+        && piston::piston_parts(block).is_none()
+        && piston::response_at(world, pos, facing) == Response::Immovable
+}
+
+/// The positions in front of a piston whose blocks it can ever change, given the positions
+/// `others` whose blocks other pistons can change.
+///
+/// The piston only ever moves the run of blocks in front of it: the run ends at the first
+/// air or fragile block, which the push fills, and the piston's own moves keep its blocks
+/// inside that range. Only another piston can put a block there and lengthen the run, so
+/// the walk goes on past such positions if they are in `others`. It always stops at a block
+/// no piston can move, and after 13 (12 pushed blocks land up to 13 ahead).
+fn dynamic_line(
+    world: &impl World,
+    pos: BlockPos,
+    facing: BlockFacing,
+    others: &FxHashSet<BlockPos>,
+) -> Vec<BlockPos> {
+    let mut line = Vec::new();
+    for k in 1..=(piston::PUSH_LIMIT as i32 + 1) {
+        let p = facing.offset_pos(pos, k);
+        if never_moves(world, p, facing) {
+            break;
+        }
+        line.push(p);
+        let block = world.get_block(p);
+        let ends_run = matches!(block, Block::Air)
+            || (piston::piston_parts(block).is_none()
+                && piston::response_at(world, p, facing) == Response::Breaks);
+        if ends_run && !others.contains(&p) {
+            break;
+        }
+    }
+    line
+}
+
+fn dynamic_plan<W: World>(
+    world: &W,
+    bounds: (BlockPos, BlockPos),
+    found: &[Found],
+) -> Result<PistonPlan, Refusal> {
+    let mut plan = PistonPlan {
+        dynamic: true,
+        ..Default::default()
+    };
+    // Grow the lines together until none changes: a piston can lengthen another's run.
+    let mut lines: Vec<Vec<BlockPos>> = vec![Vec::new(); found.len()];
+    loop {
+        let mut changed = false;
+        for (i, &(pos, _, _, facing)) in found.iter().enumerate() {
+            let others: FxHashSet<BlockPos> = lines
+                .iter()
+                .enumerate()
+                .filter(|&(j, _)| j != i)
+                .flat_map(|(_, l)| l.iter().copied())
+                .collect();
+            let line = dynamic_line(world, pos, facing, &others);
+            if line != lines[i] {
+                lines[i] = line;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    for (&(pos, sticky, _, facing), line) in found.iter().zip(lines) {
+        plan.mutable.extend(line.iter().copied());
+        plan.sites.push(PistonSite {
+            pos,
+            facing,
+            sticky,
+            tier: Tier::Dynamic,
+            sweep: line,
+        });
+    }
+    for site in &plan.sites {
+        if plan.mutable.contains(&site.pos) {
+            return Err((site.pos, "a piston that another piston can move"));
+        }
+    }
+    let mut mutable: Vec<BlockPos> = plan.mutable.iter().copied().collect();
+    mutable.sort_by_key(|p| (p.x, p.y, p.z));
+    for p in mutable {
+        for q in std::iter::once(p).chain(neighbors(p)) {
+            if !in_bounds(bounds, q) {
+                return Err((q, "a piston that moves blocks at the edge of the region"));
+            }
+            if matches!(world.get_block(q), Block::NoteBlock { .. }) {
+                return Err((q, "a note block next to a block a piston moves"));
+            }
         }
     }
     Ok(plan)

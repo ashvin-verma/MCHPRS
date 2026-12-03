@@ -14,8 +14,8 @@ use crate::{block_powered_mut, CompilerOptions};
 use mchprs_blocks::block_entities::BlockEntity;
 use mchprs_blocks::blocks::{Block, ComparatorMode, Instrument};
 use mchprs_blocks::BlockPos;
-use mchprs_redstone::{bool_to_ss, noteblock};
 use mchprs_redstone::TORCH_TOGGLE_WINDOW_RT;
+use mchprs_redstone::{bool_to_ss, noteblock};
 use mchprs_world::{Parity, TickEntry, TickPriority, World};
 use node::{Node, NodeId, NodeType, Nodes};
 use rustc_hash::FxHashMap;
@@ -43,56 +43,87 @@ impl Queues {
 #[derive(Default)]
 struct TickScheduler {
     queues_deque: [Queues; Self::NUM_QUEUES],
+    /// Ticks due in the odd game tick of a redstone tick (only pistons cause these: work a
+    /// piston causes in an odd game tick stays on odd game ticks).
+    odd_deque: [Queues; Self::NUM_QUEUES],
+    /// Set while the odd game tick runs: ticks scheduled now are due in odd game ticks.
+    odd: bool,
     pos: usize,
     /// Ticks run so far (only used to time `far` ticks).
     now: u64,
     /// Ticks more than `NUM_QUEUES - 1` ahead (only burnt-out torches): due time, node,
-    /// priority.
-    far: Vec<(u64, NodeId, TickPriority)>,
+    /// priority, odd game tick.
+    far: Vec<(u64, NodeId, TickPriority, bool)>,
 }
 
 impl TickScheduler {
     const NUM_PRIORITIES: usize = 4;
     const NUM_QUEUES: usize = 16;
 
-    fn reset<W: World>(&mut self, world: &mut W, blocks: &[impl AsRef<[(BlockPos, Block)]>]) {
-        for (idx, queues) in self.queues_deque.iter().enumerate() {
-            let delay = if self.pos >= idx {
-                idx + Self::NUM_QUEUES
-            } else {
-                idx
-            } - self.pos;
-            for (entries, priority) in queues.0.iter().zip(Self::priorities()) {
-                for node in entries {
-                    let node_blocks = blocks[node.index()].as_ref();
-                    if node_blocks.is_empty() {
-                        warn!("Cannot schedule tick for node {:?} because block information is missing", node);
-                        continue;
-                    };
-                    for (pos, _) in node_blocks.iter().copied() {
-                        world.schedule_tick(pos, delay as u32, priority);
+    /// Hands the pending ticks to the world. Returns the positions of the ones due in odd
+    /// game ticks.
+    fn reset<W: World>(
+        &mut self,
+        world: &mut W,
+        blocks: &[impl AsRef<[(BlockPos, Block)]>],
+    ) -> Vec<BlockPos> {
+        let mut odd_positions = Vec::new();
+        for (odd, deque) in [(false, &self.queues_deque), (true, &self.odd_deque)] {
+            for (idx, queues) in deque.iter().enumerate() {
+                let delay = if self.pos >= idx {
+                    idx + Self::NUM_QUEUES
+                } else {
+                    idx
+                } - self.pos;
+                for (entries, priority) in queues.0.iter().zip(Self::priorities()) {
+                    for node in entries {
+                        let node_blocks = blocks[node.index()].as_ref();
+                        if node_blocks.is_empty() {
+                            warn!("Cannot schedule tick for node {:?} because block information is missing", node);
+                            continue;
+                        };
+                        for (pos, _) in node_blocks.iter().copied() {
+                            world.schedule_tick(pos, delay as u32, priority);
+                            if odd {
+                                odd_positions.push(pos);
+                            }
+                        }
                     }
                 }
             }
         }
-        for (due, node, priority) in self.far.drain(..) {
+        for (due, node, priority, odd) in self.far.drain(..) {
             for (pos, _) in blocks[node.index()].as_ref().iter().copied() {
                 world.schedule_tick(pos, (due - self.now) as u32, priority);
+                if odd {
+                    odd_positions.push(pos);
+                }
             }
         }
-        for queues in self.queues_deque.iter_mut() {
+        for queues in self
+            .queues_deque
+            .iter_mut()
+            .chain(self.odd_deque.iter_mut())
+        {
             for queue in queues.0.iter_mut() {
                 queue.clear();
             }
         }
+        odd_positions
     }
 
     fn schedule_tick(&mut self, node: NodeId, delay: usize, priority: TickPriority) {
         if delay >= Self::NUM_QUEUES {
-            self.far.push((self.now + delay as u64, node, priority));
+            self.far
+                .push((self.now + delay as u64, node, priority, self.odd));
             return;
         }
-        self.queues_deque[(self.pos + delay) % Self::NUM_QUEUES].0[priority as usize].push(node);
+        let deque = if self.odd {
+            &mut self.odd_deque
+        } else {
+            &mut self.queues_deque
+        };
+        deque[(self.pos + delay) % Self::NUM_QUEUES].0[priority as usize].push(node);
     }
 
     fn queues_this_tick(&mut self) -> Queues {
@@ -101,8 +132,8 @@ impl TickScheduler {
         let mut queues = mem::take(&mut self.queues_deque[self.pos]);
         if !self.far.is_empty() {
             let now = self.now;
-            self.far.retain(|&(due, node, priority)| {
-                if due == now {
+            self.far.retain(|&(due, node, priority, odd)| {
+                if due == now && !odd {
                     queues.0[priority as usize].push(node);
                     false
                 } else {
@@ -115,6 +146,44 @@ impl TickScheduler {
 
     fn end_tick(&mut self, queues: Queues) {
         self.queues_deque[self.pos % Self::NUM_QUEUES] = queues;
+    }
+
+    /// The ticks due in the odd game tick of the current redstone tick.
+    fn odd_queues_this_tick(&mut self) -> Queues {
+        let mut queues = mem::take(&mut self.odd_deque[self.pos]);
+        if !self.far.is_empty() {
+            let now = self.now;
+            self.far.retain(|&(due, node, priority, odd)| {
+                if due == now && odd {
+                    queues.0[priority as usize].push(node);
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        queues
+    }
+
+    fn end_odd_tick(&mut self, queues: Queues) {
+        self.odd_deque[self.pos % Self::NUM_QUEUES] = queues;
+    }
+
+    /// Moves `node`'s pending ticks to odd game ticks (ticks handed over by the world).
+    fn make_odd(&mut self, node: NodeId) {
+        for (even, odd) in self.queues_deque.iter_mut().zip(self.odd_deque.iter_mut()) {
+            for (e, o) in even.0.iter_mut().zip(odd.0.iter_mut()) {
+                if let Some(i) = e.iter().position(|&n| n == node) {
+                    e.remove(i);
+                    o.push(node);
+                }
+            }
+        }
+        for entry in self.far.iter_mut() {
+            if entry.1 == node {
+                entry.3 = true;
+            }
+        }
     }
 
     fn priorities() -> [TickPriority; Self::NUM_PRIORITIES] {
@@ -130,7 +199,7 @@ impl TickScheduler {
         if !self.far.is_empty() {
             return true;
         }
-        for queues in &self.queues_deque {
+        for queues in self.queues_deque.iter().chain(self.odd_deque.iter()) {
             for queue in &queues.0 {
                 if !queue.is_empty() {
                     return true;
@@ -180,11 +249,16 @@ impl DirectBackend {
         node.output_power = new_power;
 
         let links = self.forward_links.get(&node.fwd_link_range);
-        let (power_links, observer_links) = links.split_at(links.len() - node.observe_links as usize);
-        if old_powered != powered {
-            for link in observer_links {
-                observer_schedule_pulse(&mut self.scheduler, &mut self.nodes, link.node());
-            }
+        let (power_links, tail_links) = links.split_at(links.len() - node.tail_links as usize);
+        if !tail_links.is_empty() {
+            notify_tail(
+                &mut self.scheduler,
+                &mut self.piston_requests,
+                &mut self.nodes,
+                tail_links,
+                old_powered != powered,
+                true,
+            );
         }
 
         for forward_link in power_links {
@@ -236,7 +310,10 @@ impl JITBackend for DirectBackend {
 
     fn reset<W: World>(&mut self, world: &mut W, io_only: bool) {
         self.reset_pistons(world);
-        self.scheduler.reset(world, &self.blocks);
+        let odd = self.scheduler.reset(world, &self.blocks);
+        if let Some(state) = world.redstone_state_mut() {
+            state.odd_ticks.extend(odd);
+        }
         self.scheduler.now = 0;
         if let (Some(clock), Some(state)) = (self.clock, world.redstone_state_mut()) {
             state.clock = Some(clock);
@@ -257,7 +334,7 @@ impl JITBackend for DirectBackend {
         let nodes = std::mem::take(&mut self.nodes);
 
         for (i, node) in nodes.into_inner().iter().enumerate() {
-            if matches!(node.ty, NodeType::Piston { .. }) {
+            if matches!(node.ty, NodeType::Piston { .. } | NodeType::Removed) {
                 continue;
             }
             for (pos, block) in self.blocks[i].iter().copied() {
@@ -432,19 +509,43 @@ fn observer_schedule_pulse(scheduler: &mut TickScheduler, nodes: &mut Nodes, obs
     }
 }
 
-/// Tells the observers watching `node_id` that its block state changed.
-fn notify_observers(
+/// A node's state changed: observers watching it see it if `observed` (its block state
+/// changed), and pistons it gives block updates to get them if `updates`.
+#[inline(never)]
+fn notify_tail(
     scheduler: &mut TickScheduler,
+    piston_requests: &mut Vec<NodeId>,
+    nodes: &mut Nodes,
+    tail: &[node::ForwardLink],
+    observed: bool,
+    updates: bool,
+) {
+    for link in tail {
+        if link.is_update() {
+            if updates {
+                let piston = link.node();
+                request_piston_update(piston_requests, piston, &mut nodes[piston]);
+            }
+        } else if observed {
+            observer_schedule_pulse(scheduler, nodes, link.node());
+        }
+    }
+}
+
+/// [`notify_tail`] for the node `node_id`.
+fn notify_node_tail(
+    scheduler: &mut TickScheduler,
+    piston_requests: &mut Vec<NodeId>,
     nodes: &mut Nodes,
     forward_links: &ForwardLinks,
     node_id: NodeId,
+    observed: bool,
+    updates: bool,
 ) {
     let node = &nodes[node_id];
     let links = forward_links.get(&node.fwd_link_range);
-    let observers = &links[links.len() - node.observe_links as usize..];
-    for link in observers {
-        observer_schedule_pulse(scheduler, nodes, link.node());
-    }
+    let tail = &links[links.len() - node.tail_links as usize..];
+    notify_tail(scheduler, piston_requests, nodes, tail, observed, updates);
 }
 
 /// Set node for use in `update`. None of the nodes here have usable output power,
@@ -539,6 +640,7 @@ impl fmt::Display for DirectBackend {
                 NodeType::NoteBlock { .. } => "NoteBlock".to_string(),
                 NodeType::Observer => "Observer".to_string(),
                 NodeType::Piston { .. } => "Piston".to_string(),
+                NodeType::Removed => continue,
             };
             let pos = if !self.blocks[id].is_empty() {
                 let mut string = String::new();

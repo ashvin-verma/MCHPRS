@@ -138,15 +138,29 @@ impl<'a, W: World> Searcher<'a, W> {
     }
 
     /// Dust's shape depends on the blocks within 2 of it: record those.
+    /// Records the positions the shape of the dust at `pos` depends on
+    /// (`wire::get_regulated_sides`): its four sides, the blocks above and below them, and
+    /// the block above it.
     fn read_dust_shape(&mut self, pos: BlockPos) {
         if let Some(watch) = self.watch {
-            for dx in -2i32..=2 {
-                for dy in -2i32..=2 {
-                    for dz in -2i32..=2 {
-                        let p = BlockPos::new(pos.x + dx, pos.y + dy, pos.z + dz);
-                        if dx.abs() + dy.abs() + dz.abs() <= 2 && watch.contains(&p) {
-                            self.reads.push(p);
-                        }
+            let up = pos.offset(BlockFace::Top);
+            if watch.contains(&up) {
+                self.reads.push(up);
+            }
+            for dir in [
+                BlockFace::North,
+                BlockFace::South,
+                BlockFace::East,
+                BlockFace::West,
+            ] {
+                let side = pos.offset(dir);
+                for p in [
+                    side,
+                    side.offset(BlockFace::Top),
+                    side.offset(BlockFace::Bottom),
+                ] {
+                    if watch.contains(&p) {
+                        self.reads.push(p);
                     }
                 }
             }
@@ -224,12 +238,7 @@ impl<'a, W: World> Searcher<'a, W> {
         }
     }
 
-    fn search_wire(
-        &mut self,
-        root_pos: BlockPos,
-        link_ty: LinkType,
-        initial_distance: u8,
-    ) {
+    fn search_wire(&mut self, root_pos: BlockPos, link_ty: LinkType, initial_distance: u8) {
         let mut discovered = vec![(root_pos, initial_distance)];
 
         // Linear search has better runtime performance than any other lookup when there are
@@ -260,14 +269,7 @@ impl<'a, W: World> Searcher<'a, W> {
                     continue;
                 }
 
-                self.get_redstone_links(
-                    neighbor,
-                    *side,
-                    neighbor_pos,
-                    link_ty,
-                    distance,
-                    false,
-                );
+                self.get_redstone_links(neighbor, *side, neighbor_pos, link_ty, distance, false);
 
                 if is_wire(neighbor) && !has_been_discovered(&discovered, neighbor_pos) {
                     discovered.push((neighbor_pos, distance + 1));
@@ -337,7 +339,14 @@ impl<'a, W: World> Searcher<'a, W> {
     fn search_side(&mut self, pos: BlockPos, face: BlockFace) {
         let neighbor_pos = pos.offset(face);
         let neighbor_block = self.get_block(neighbor_pos);
-        self.get_redstone_links(neighbor_block, face, neighbor_pos, LinkType::Default, 0, true);
+        self.get_redstone_links(
+            neighbor_block,
+            face,
+            neighbor_pos,
+            LinkType::Default,
+            0,
+            true,
+        );
     }
 
     pub fn search_node(&mut self, pos: BlockPos, block: Block) {
@@ -351,7 +360,7 @@ impl<'a, W: World> Searcher<'a, W> {
                     bottom_pos,
                     LinkType::Default,
                     0,
-                            true,
+                    true,
                 );
             }
             Block::RedstoneWallTorch { facing, .. } => {
@@ -363,11 +372,14 @@ impl<'a, W: World> Searcher<'a, W> {
                     wall_pos,
                     LinkType::Default,
                     0,
-                            true,
+                    true,
                 );
             }
             Block::Comparator(comparator) => {
                 let facing = comparator.facing;
+                // Read for the far input and the tick priority (see `identify_block`).
+                self.get_block(pos.offset(facing.block_face()).offset(facing.block_face()));
+                self.get_block(pos.offset(facing.opposite().block_face()));
 
                 self.search_comparator_side(pos, facing.rotate());
                 self.search_comparator_side(pos, facing.rotate_ccw());
@@ -382,6 +394,8 @@ impl<'a, W: World> Searcher<'a, W> {
             }
             Block::Repeater(repeater) => {
                 let facing = repeater.facing;
+                // Read for the tick priority (see `identify_block`).
+                self.get_block(pos.offset(facing.opposite().block_face()));
 
                 self.search_diode_inputs(pos, facing);
                 self.search_repeater_side(pos, facing.rotate());

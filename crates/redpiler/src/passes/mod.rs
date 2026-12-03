@@ -18,6 +18,8 @@ use std::time::Instant;
 use tracing::{debug, trace};
 
 use analysis::*;
+pub(crate) use frontend::identify_nodes::identify_block;
+pub(crate) use frontend::input_search::Searcher;
 use frontend::*;
 use misc::*;
 use opt::*;
