@@ -180,6 +180,7 @@ fn dump_node(f: &mut impl fmt::Write, ctx: &FmtContext<'_>) -> fmt::Result {
         ),
         NodeType::Constant => write!(f, "constant {}", node.state.output_strength),
         NodeType::Observer => write!(f, "observer {}", node.state.powered),
+        NodeType::Piston => write!(f, "piston {}", inputs.default_inputs()),
         NodeType::NoteBlock { instrument, note } => {
             write!(
                 f,

@@ -106,7 +106,7 @@ pub fn response(block: Block) -> Response {
 
 /// The response of the block at `pos` to a push or pull in direction `dir`, including the
 /// world's height limits and piston bases (movable only when retracted).
-fn response_at(world: &impl World, pos: BlockPos, dir: BlockFacing) -> Response {
+pub fn response_at(world: &impl World, pos: BlockPos, dir: BlockFacing) -> Response {
     let Some(chunk) = world.get_chunk(pos.x.div_euclid(16), pos.z.div_euclid(16)) else {
         return Response::Immovable;
     };
@@ -176,8 +176,16 @@ fn plan(world: &impl World, piston: BlockPos, facing: BlockFacing, pulling: bool
     }
 }
 
+/// Whether a piston at rest at `pos` could extend now (its push is not blocked).
+pub fn can_extend(world: &impl World, pos: BlockPos, facing: BlockFacing) -> bool {
+    plan(world, pos, facing, false).is_some()
+}
+
 /// Whether the piston at `pos` is powered, quasi-connectivity included.
 pub fn is_powered(world: &impl World, pos: BlockPos, facing: BlockFacing) -> bool {
+    if let Some(powered) = world.piston_power(pos) {
+        return powered;
+    }
     let powers = |from: BlockPos, dir: BlockFacing| {
         crate::get_redstone_power(world.get_block(from), world, from, dir.block_face()) > 0
     };

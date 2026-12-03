@@ -2,6 +2,7 @@
 
 mod compile;
 mod node;
+mod pistons;
 mod tick;
 mod update;
 
@@ -158,6 +159,10 @@ pub struct DirectBackend {
     clock: Option<u64>,
     /// Torch turn-off times in the last 30 rt, per torch node (torch burnout only).
     torch_toggles: FxHashMap<NodeId, SmallVec<[u64; 8]>>,
+    /// The pistons and the blocks around them, when the region has pistons.
+    sim: Option<Box<pistons::PistonSim>>,
+    /// Piston nodes that got a block update since the requests were last handled.
+    piston_requests: Vec<NodeId>,
 }
 
 impl DirectBackend {
@@ -210,6 +215,7 @@ impl DirectBackend {
             update::update_node(
                 &mut self.scheduler,
                 &mut self.events,
+                &mut self.piston_requests,
                 &mut self.nodes,
                 &self.forward_links,
                 update,
@@ -229,6 +235,7 @@ impl JITBackend for DirectBackend {
     }
 
     fn reset<W: World>(&mut self, world: &mut W, io_only: bool) {
+        self.reset_pistons(world);
         self.scheduler.reset(world, &self.blocks);
         self.scheduler.now = 0;
         if let (Some(clock), Some(state)) = (self.clock, world.redstone_state_mut()) {
@@ -250,6 +257,9 @@ impl JITBackend for DirectBackend {
         let nodes = std::mem::take(&mut self.nodes);
 
         for (i, node) in nodes.into_inner().iter().enumerate() {
+            if matches!(node.ty, NodeType::Piston { .. }) {
+                continue;
+            }
             for (pos, block) in self.blocks[i].iter().copied() {
                 if matches!(node.ty, NodeType::Comparator { .. }) {
                     let block_entity = BlockEntity::Comparator {
@@ -286,6 +296,7 @@ impl JITBackend for DirectBackend {
             }
             _ => warn!("Tried to use a {:?} redpiler node", node.ty),
         }
+        self.handle_idle_piston_requests();
     }
 
     fn set_pressure_plate(&mut self, pos: BlockPos, powered: bool) {
@@ -297,6 +308,7 @@ impl JITBackend for DirectBackend {
             }
             _ => warn!("Tried to set pressure plate state for a {:?}", node.ty),
         }
+        self.handle_idle_piston_requests();
     }
 
     fn set_world_state(
@@ -324,6 +336,10 @@ impl JITBackend for DirectBackend {
         if let Some(clock) = &mut self.clock {
             *clock += 1;
         }
+        if self.sim.is_some() {
+            self.tick_with_pistons();
+            return;
+        }
         let mut queues = self.scheduler.queues_this_tick();
 
         queues.drain_each(|node_id| {
@@ -344,27 +360,26 @@ impl JITBackend for DirectBackend {
                 }
             }
         }
+        self.flush_pistons(world);
         for (i, node) in self.nodes.inner_mut().iter_mut().enumerate() {
             if !node.changed || (io_only && !node.is_io) {
                 continue;
             }
             node.changed = false;
             for (pos, block) in &mut self.blocks[i] {
-                if let Some(powered) = block_powered_mut(block) {
-                    *powered = node.powered
-                }
-                if let Block::IronTrapdoor { open, .. } = block {
-                    *open = node.powered;
-                }
-                if let Block::RedstoneWire(wire) = block {
-                    wire.power = node.output_power
-                };
-                if let Block::Repeater(repeater) = block {
-                    repeater.locked = node.locked;
-                }
+                *block = node_block(node, *block);
                 world.set_block(*pos, *block);
             }
         }
+    }
+
+    fn load_pistons<W: World>(
+        &mut self,
+        world: &W,
+        bounds: (BlockPos, BlockPos),
+        plan: crate::pistons::PistonPlan,
+    ) {
+        pistons::load(self, world, bounds, plan);
     }
 
     fn compile(
@@ -378,7 +393,33 @@ impl JITBackend for DirectBackend {
     }
 
     fn has_pending_ticks(&self) -> bool {
-        self.scheduler.has_pending_ticks()
+        self.scheduler.has_pending_ticks() || self.sim.as_ref().is_some_and(|s| s.busy())
+    }
+}
+
+/// The block of a node as its state makes it.
+fn node_block(node: &Node, mut block: Block) -> Block {
+    if let Some(powered) = block_powered_mut(&mut block) {
+        *powered = node.powered
+    }
+    if let Block::IronTrapdoor { open, .. } = &mut block {
+        *open = node.powered;
+    }
+    if let Block::RedstoneWire(wire) = &mut block {
+        wire.power = node.output_power
+    };
+    if let Block::Repeater(repeater) = &mut block {
+        repeater.locked = node.locked;
+    }
+    block
+}
+
+/// A piston got a block update: remember it until the requests are handled.
+fn request_piston_update(requests: &mut Vec<NodeId>, node_id: NodeId, node: &mut Node) {
+    // `pending_tick` is otherwise unused for pistons: it marks a request.
+    if !node.pending_tick {
+        node.pending_tick = true;
+        requests.push(node_id);
     }
 }
 
@@ -497,6 +538,7 @@ impl fmt::Display for DirectBackend {
                 NodeType::Constant => format!("Constant({})", node.output_power),
                 NodeType::NoteBlock { .. } => "NoteBlock".to_string(),
                 NodeType::Observer => "Observer".to_string(),
+                NodeType::Piston { .. } => "Piston".to_string(),
             };
             let pos = if !self.blocks[id].is_empty() {
                 let mut string = String::new();

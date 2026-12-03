@@ -46,6 +46,7 @@ pub enum NodeType {
     Constant,
     NoteBlock,
     Observer,
+    Piston,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]

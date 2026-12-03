@@ -312,6 +312,7 @@ impl SSRangeAnalysis {
             }
             NodeType::Wire => default_range,
             NodeType::Observer => SSRange::FULL,
+            NodeType::Piston => SSRange::constant(0),
             _ => unreachable!("evaluate node ty: {:?}", ty),
         }
     }
@@ -324,7 +325,8 @@ impl SSRangeAnalysis {
             | NodeType::Lamp
             | NodeType::Trapdoor
             | NodeType::Wire
-            | NodeType::NoteBlock { .. } => SSRange::constant(0),
+            | NodeType::NoteBlock { .. }
+            | NodeType::Piston => SSRange::constant(0),
             NodeType::Torch => SSRange::constant(15),
             NodeType::Constant => SSRange::constant(state.output_strength),
             NodeType::Button | NodeType::Lever | NodeType::PressurePlate => SSRange::FULL,

@@ -99,13 +99,6 @@ fn for_pos<W: World>(
         return;
     }
 
-    if let Some(what) = unsupported_block(block) {
-        panic!(
-            "redpiler cannot compile {} (found at {}): its behaviour would differ from the              interpreted engine. Run this world on the interpreted engine              (mchprs_redstone::tick_world) instead; see PARITY.md.",
-            what, pos
-        );
-    }
-
     let Some((ty, state)) = identify_block(block, pos, world) else {
         return;
     };
@@ -131,7 +124,7 @@ fn for_pos<W: World>(
     first_pass.insert(pos, node_idx);
 }
 
-fn identify_block<W: World>(
+pub(crate) fn identify_block<W: World>(
     block: Block,
     pos: BlockPos,
     world: &W,
@@ -178,6 +171,10 @@ fn identify_block<W: World>(
         Block::IronTrapdoor { powered, .. } => (NodeType::Trapdoor, NodeState::simple(powered)),
         Block::RedstoneBlock => (NodeType::Constant, NodeState::ss(15)),
         Block::Observer { powered, .. } => (NodeType::Observer, NodeState::simple(powered)),
+        // Accepted pistons only: `crate::pistons::analyze` refused the others before this pass.
+        Block::Piston { .. } | Block::StickyPiston { .. } => {
+            (NodeType::Piston, NodeState::simple(false))
+        }
         Block::NoteBlock {
             instrument: _,
             note,
@@ -196,16 +193,6 @@ fn identify_block<W: World>(
         _ => return None,
     };
     Some((ty, state))
-}
-
-/// Blocks redpiler refuses to compile, with a description for the error message.
-pub fn unsupported_block(block: Block) -> Option<&'static str> {
-    match block {
-        Block::Piston { .. } | Block::StickyPiston { .. } => Some("a piston"),
-        Block::PistonHead { .. } => Some("a piston head"),
-        Block::MovingPiston { .. } => Some("a block moved by a piston"),
-        _ => None,
-    }
 }
 
 /// True if an observer watches `pos`.

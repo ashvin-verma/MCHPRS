@@ -231,6 +231,9 @@ fn diode_get_input_strength(world: &impl World, pos: BlockPos, facing: BlockDire
 }
 
 pub fn update(block: Block, world: &mut impl World, pos: BlockPos) {
+    if world.handles_update(pos) {
+        return;
+    }
     match block {
         Block::RedstoneWire(wire) => {
             wire::on_neighbor_updated(wire, world, pos);

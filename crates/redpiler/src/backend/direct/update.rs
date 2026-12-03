@@ -7,6 +7,7 @@ use super::*;
 pub(super) fn update_node(
     scheduler: &mut TickScheduler,
     events: &mut Vec<Event>,
+    piston_requests: &mut Vec<NodeId>,
     nodes: &mut Nodes,
     forward_links: &ForwardLinks,
     node_id: NodeId,
@@ -107,6 +108,14 @@ pub(super) fn update_node(
                     events.push(Event::NoteBlockPlay { noteblock_id });
                 }
             }
+        }
+        NodeType::Piston { by_input: true } => {
+            let powered = get_bool_input(node);
+            if powered != node.powered {
+                node.powered = powered;
+                request_piston_update(piston_requests, node_id, node);
+            }
+            return;
         }
         _ => {} // unreachable!("Node {:?} should not be updated!", node.ty),
     }

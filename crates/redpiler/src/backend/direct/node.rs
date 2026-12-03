@@ -171,6 +171,12 @@ pub enum NodeType {
         noteblock_id: u16,
     },
     Observer,
+    /// A piston. Its inputs give its power; the backend runs its moves with the interpreted
+    /// piston code. `by_input`: it reacts when its power changes (an actuator, whose power
+    /// changes always come with a block update).
+    Piston {
+        by_input: bool,
+    },
 }
 
 #[repr(align(16))]

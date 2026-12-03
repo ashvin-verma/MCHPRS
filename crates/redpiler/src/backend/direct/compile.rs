@@ -139,6 +139,7 @@ fn compile_node(
         CNodeType::Wire => NodeType::Wire,
         CNodeType::Constant => NodeType::Constant,
         CNodeType::Observer => NodeType::Observer,
+        CNodeType::Piston => NodeType::Piston { by_input: true },
         CNodeType::NoteBlock { instrument, note } => {
             let noteblock_id = noteblock_info.len().try_into().unwrap();
             noteblock_info.push((

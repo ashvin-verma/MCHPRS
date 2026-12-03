@@ -76,6 +76,23 @@ impl BackendRunner {
         }
     }
 
+    /// Stops redpiler (writing its state back into the world) and continues on the
+    /// interpreted engine.
+    #[allow(dead_code)]
+    pub fn reset_to_interpreted(&mut self) {
+        if let Some(mut redpiler) = self.redpiler.take() {
+            let max = BlockPos::new(
+                self.world.x_size * 16 - 1,
+                self.world.y_size * 16 - 1,
+                self.world.z_size * 16 - 1,
+            );
+            redpiler.compiler.flush(&mut self.world);
+            redpiler
+                .compiler
+                .reset(&mut self.world, (BlockPos::new(0, 0, 0), max));
+        }
+    }
+
     pub fn is_redpiler(&self) -> bool {
         self.redpiler.is_some()
     }
@@ -300,4 +317,78 @@ pub fn make_comparator(
             ..Default::default()
         }),
     );
+}
+
+/// Every block of the world (wire power left out when `skip_wire_power`), for comparisons.
+#[allow(dead_code)]
+pub fn snapshot(world: &TestWorld, skip_wire_power: bool) -> Vec<(BlockPos, Block)> {
+    let mut v = Vec::new();
+    for x in 0..world.x_size * 16 {
+        for y in 0..world.y_size * 16 {
+            for z in 0..world.z_size * 16 {
+                let p = BlockPos::new(x, y, z);
+                let mut b = world.get_block(p);
+                if matches!(b, Block::Air) {
+                    continue;
+                }
+                if skip_wire_power && let Block::RedstoneWire(w) = &mut b {
+                    w.power = 0;
+                }
+                v.push((p, b));
+            }
+        }
+    }
+    v
+}
+
+/// Runs `world` on the interpreted engine and on `backend` side by side for `ticks` redstone
+/// ticks, using the blocks in `inputs` (a lever flip or button press at `pos` just before
+/// tick `t`), and asserts that every block is the same after every tick. Returns the number
+/// of ticks in which some block changed (to check that the test does something).
+#[allow(dead_code)]
+pub fn assert_same_as_interpreted(
+    world: &TestWorld,
+    backend: TestBackend,
+    ticks: usize,
+    inputs: &[(usize, BlockPos)],
+) -> usize {
+    let skip_wire = matches!(backend, TestBackend::RedpilerOptimized(_));
+    let mut reference = BackendRunner::new(world.clone(), TestBackend::Redstone);
+    let mut subject = BackendRunner::new(world.clone(), backend);
+    let mut last = snapshot(reference.world(), skip_wire);
+    let mut changes = 0;
+    for t in 0..ticks {
+        for &(at, pos) in inputs {
+            if at == t {
+                reference.use_block(pos);
+                subject.use_block(pos);
+            }
+        }
+        reference.tick();
+        subject.tick();
+        let want = snapshot(reference.world(), skip_wire);
+        let got = snapshot(subject.world(), skip_wire);
+        if want != got {
+            let diff: Vec<_> = want
+                .iter()
+                .filter(|e| !got.contains(e))
+                .map(|(p, b)| (*p, *b, subject.block(*p)))
+                .chain(
+                    got.iter()
+                        .filter(|e| !want.iter().any(|(p, _)| p == &e.0))
+                        .map(|(p, b)| (*p, Block::Air, *b)),
+                )
+                .collect();
+            panic!(
+                "tick {}: blocks differ (pos, interpreted, redpiler): {:?}",
+                t + 1,
+                diff
+            );
+        }
+        if want != last {
+            changes += 1;
+        }
+        last = want;
+    }
+    changes
 }

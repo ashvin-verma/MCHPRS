@@ -68,6 +68,7 @@ fn convert_node(
             CNodeType::Constant => NodeType::Constant,
             CNodeType::NoteBlock { .. } => NodeType::NoteBlock,
             CNodeType::Observer => NodeType::Observer,
+            CNodeType::Piston => NodeType::Piston,
         },
         block: node
             .block

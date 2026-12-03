@@ -49,7 +49,7 @@ burnout. Burnout panics with a message if there is no clock.
 | 2 | Water cauldron comparator override | P0 | **done** |
 | 3 | Redstone torch burnout | P1 | **done** (parity mode) |
 | 4 | Observers | P1 | **done** |
-| 5 | Pistons and sticky pistons | P1 | **done** in the interpreted engine, game-tick exact; redpiler **refused** (actuator-only pistons next) |
+| 5 | Pistons and sticky pistons | P1 | **done** in the interpreted engine, game-tick exact; redpiler **partial**: actuator pistons run, others **refused** |
 | 6 | Dust on dust conducts vertically | P1 | **done** (parity mode) |
 | 7 | Update order and BUD behaviour | P2 | **partial** |
 | 8 | Target block power | P2 | deferred |
@@ -169,10 +169,40 @@ so it runs exactly as before.
 
 Tests: `tests/parity.rs`, `piston_*`, `sticky_*`, `observer_pulse_makes_sticky_piston_drop_its_block`.
 
-**Redpiler: refused.** A compile region with a piston stops with an error that points here:
-`check_supported` lets the server warn the player and keep the interpreted engine. Next steps,
-as decided: accept pistons whose moves provably cannot affect any compiled node, then make
-pistons run-time edits of redpiler's graph.
+**Redpiler: actuator pistons.** Redpiler runs a piston when it can prove at compile time that
+the piston's moves cannot affect any compiled node (`crates/redpiler/src/pistons.rs`):
+
+1. **No quasi-connectivity or BUD dependence.** Nothing that can give power sits next to the
+   block above the piston, and no solid block there has a power source beside it. The piston's
+   power then comes from its direct neighbours only, and every change of those gives it a
+   block update in the same phase of the same game tick, so it reacts to its power like a
+   lamp. It must also start consistent: extended exactly when powered (or unable to move).
+2. **Nothing the move touches is compiled.** The sweep is every position the piston can ever
+   change: the head, the first run of up to 12 blocks in front of a retracted piston, the space
+   beyond it, and the block a sticky piston pulls. No redstone component (anything redpiler
+   compiles, dust, pistons, target blocks) is in the sweep or next to it, and no comparator
+   reads a sweep position through a block.
+3. **Nothing observes the move.** No observer faces the piston or a sweep position.
+
+Pistons may not move other pistons, and two pistons' lines may not overlap. Everything else
+with a piston is refused: the compile panics with the reason and position, and
+`check_supported` reports them so the server can keep the interpreted engine.
+
+An accepted piston is an output node whose inputs are what powers it. The direct backend
+keeps a copy of the chunks around the pistons and runs the interpreted piston code on it, in
+step with the graph: each redstone tick is two game ticks of scheduled ticks, block events and
+moving blocks, as in `tick_world`. A piston whose power changed during a phase gets its block
+update at the end of that phase; since a piston checks its power again when its action runs,
+this gives the same result as updating it at once. Flushing writes the moved blocks into the
+world; resetting also hands actions and moves under way, and the clock, back to the world, so
+the interpreted engine carries on exactly. `-O` works: the piston node is an output.
+
+Tests (`tests/pistons.rs`) run each world side by side on the interpreted engine and on
+redpiler (with and without `-O`) and compare every block after every redstone tick: lever,
+repeater (delays 1 to 4), torch and dust driven pistons and sticky pistons, 1 rt observer
+pulses that make a sticky piston drop its block, a repeater-ring clock, the push limit, lever
+pulses of 1 rt and flips within one tick, and resets in the middle of moves. Each rule has a
+refusal test.
 
 **Deferred.** Slime and honey blocks (not in MCHPRS's block list), item drops, entity pushing.
 
@@ -238,8 +268,9 @@ computational redstone, which is agni's use.
 
 Ordinary redstone runs only on even game ticks, because every delay is a whole number of
 redstone ticks. Pistons can move work onto odd game ticks (section 5). The interpreted engine
-now runs game ticks. Redpiler keeps whole redstone ticks and refuses pistons, so it never meets
-odd phases.
+now runs game ticks. Redpiler's graph keeps whole redstone ticks; the pistons it accepts run
+in game ticks beside it, and since their moves cannot reach the graph, no graph work falls on
+odd game ticks.
 
 ### B. Update order (decided: race detector first, then exact order)
 
@@ -270,5 +301,6 @@ priority. A circuit whose outcome depends on that order has a race.
 * redpiler's direct backend;
 * redpiler with optimisations;
 
-except pistons, which run on the interpreted engine, with tests that redpiler refuses them.
+except pistons, which `tests/pistons.rs` checks block by block, tick by tick, against the
+interpreted engine.
 The harness in `tests/common` drives the interpreted engine with `tick_world`.

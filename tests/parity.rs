@@ -331,7 +331,7 @@ fn stacked_dust_isolated_in_vanilla_mode(backend: TestBackend) {
 }
 
 // ---------------------------------------------------------------------------------------
-// Pistons (interpreted engine; redpiler refuses them)
+// Pistons (interpreted engine; tests/pistons.rs compares redpiler with it)
 
 fn piston(sticky: bool, facing: BlockFacing) -> Block {
     if sticky {
@@ -605,21 +605,14 @@ fn moved_observer_fires() {
 }
 
 #[test]
-#[should_panic(expected = "redpiler cannot compile a piston")]
-fn redpiler_refuses_pistons() {
-    let mut w = piston_world(false);
-    settle(&mut w, 100);
-    let _ = BackendRunner::new(w, TestBackend::Redpiler(mchprs_redpiler::BackendVariant::Direct));
-}
-
-#[test]
 fn redpiler_check_supported_reports_pistons() {
-    let w = piston_world(true);
+    // Redpiler runs pistons whose moves cannot affect compiled blocks (tests/pistons.rs) and
+    // refuses the others.
     let bounds = (pos(0, 0, 0), pos(31, 15, 31));
-    assert_eq!(
-        mchprs_redpiler::check_supported(&w, bounds),
-        Err((pos(2, 1, 2), "a piston"))
-    );
+    assert_eq!(mchprs_redpiler::check_supported(&piston_world(true), bounds), Ok(()));
+    let mut w = piston_world(true);
+    w.set_block(pos(3, 1, 2), Block::RedstoneBlock {});
+    assert!(mchprs_redpiler::check_supported(&w, bounds).is_err());
     assert_eq!(mchprs_redpiler::check_supported(&observer_world(), bounds), Ok(()));
 }
 

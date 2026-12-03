@@ -1,6 +1,7 @@
 pub mod backend;
 pub mod compile_graph;
 pub mod passes;
+pub mod pistons;
 pub mod ril;
 pub mod string_replacer;
 pub mod task_monitor;
@@ -148,6 +149,12 @@ impl Compiler {
         debug!("Starting compile");
         let start = Instant::now();
 
+        let pistons = pistons::analyze(world, bounds).unwrap_or_else(|(pos, what)| {
+            panic!(
+                "redpiler cannot compile {} (found at {}): its behaviour would differ from the                  interpreted engine. Run this world on the interpreted engine                  (mchprs_redstone::tick_world) instead; see PARITY.md.",
+                what, pos
+            )
+        });
         let input = CompilerInput { world, bounds };
         let registry = PassRegistry::default();
         let pass_pipeline = passes::build_pass_pipeline::<W>(&registry, &options);
@@ -184,6 +191,9 @@ impl Compiler {
                 state.and_then(|s| s.clock),
                 state.map_or(&[][..], |s| &s.torch_toggles[..]),
             );
+            if !pistons.is_empty() {
+                backend.load_pistons(world, bounds, pistons);
+            }
 
             monitor.inc_progress();
             trace!("Backend compiled in {:?}", start.elapsed());
@@ -261,25 +271,13 @@ impl Compiler {
 }
 
 /// Checks that redpiler can run the region exactly like the interpreted engine. Returns the
-/// first block it cannot compile (pistons and blocks they move); `Compiler::compile` panics on
-/// such a block.
+/// first block it cannot compile, with a description (see [`pistons::analyze`]);
+/// `Compiler::compile` panics on such a block.
 pub fn check_supported<W: World>(
     world: &W,
     bounds: (BlockPos, BlockPos),
 ) -> Result<(), (BlockPos, &'static str)> {
-    let mut found = None;
-    mchprs_world::for_each_block_optimized(world, bounds.0, bounds.1, |pos| {
-        if found.is_none()
-            && let Some(what) =
-                passes::frontend_unsupported_block(world.get_block(pos))
-        {
-            found = Some((pos, what));
-        }
-    });
-    match found {
-        Some(f) => Err(f),
-        None => Ok(()),
-    }
+    pistons::analyze(world, bounds).map(|_| ())
 }
 
 pub struct CompilerInput<'w, W: World> {

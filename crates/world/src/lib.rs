@@ -217,6 +217,20 @@ pub trait World: 'static {
         false
     }
 
+    /// True if something other than the interpreted engine simulates the block at `pos`, so
+    /// that `mchprs_redstone::update` must leave it alone. Redpiler answers true here while it
+    /// runs pistons with the interpreted piston code on its own copy of the world; ordinary
+    /// worlds never do.
+    fn handles_update(&self, _pos: BlockPos) -> bool {
+        false
+    }
+
+    /// Whether the piston at `pos` is powered, for worlds that track piston power themselves
+    /// (redpiler). `None`: compute it from the blocks around the piston.
+    fn piston_power(&self, _pos: BlockPos) -> Option<bool> {
+        None
+    }
+
     #[allow(unused_variables)]
     fn play_sound(
         &mut self,

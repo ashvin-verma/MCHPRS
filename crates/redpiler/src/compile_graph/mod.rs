@@ -34,6 +34,9 @@ pub enum NodeType {
     },
     /// Fires a 1 rt pulse 1 rt after the node it watches (an `Observe` link) changes state.
     Observer,
+    /// A piston (PARITY.md, section 5). Its inputs give its power, quasi-connectivity
+    /// included; the backend moves blocks with the interpreted piston code.
+    Piston,
 }
 
 impl NodeType {
@@ -47,7 +50,7 @@ impl NodeType {
     pub fn is_normally_output(&self) -> bool {
         matches!(
             self,
-            NodeType::Trapdoor | NodeType::Lamp | NodeType::NoteBlock { .. }
+            NodeType::Trapdoor | NodeType::Lamp | NodeType::NoteBlock { .. } | NodeType::Piston
         )
     }
 }
