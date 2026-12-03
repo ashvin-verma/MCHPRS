@@ -83,8 +83,10 @@ the same function when it compiles.
 
 **Vanilla.** A redstone torch that is turned off 8 times within 60 game ticks (30 rt) burns out:
 it stays off and will not relight until those turn-offs have aged out of the window. A burnt-out
-torch checks again by itself 160 game ticks (80 rt) later, and any block update re-checks it
-earlier. Only turn-offs count.
+torch checks again by itself 160 game ticks (80 rt) later. While that check is pending, block
+updates cannot schedule an earlier one (a block has at most one pending tick), so a torch whose
+input keeps changing stays off for the full 80 rt and relights at the first chance after that.
+Only turn-offs count.
 ([wiki: Redstone Torch, Burnout](https://minecraft.wiki/w/Redstone_Torch#Burnout))
 
 **Here.**
