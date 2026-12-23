@@ -103,6 +103,8 @@ Only turn-offs count.
   scheduling order). It used to run after them: a torch whose own tick fell on the re-light
   check of a burnt-out torch feeding it then lit for one tick on redpiler only
   (`tests/torch_offs.rs`, `log_equals_the_interpreted_engine_with_burnout`).
+  A `reset` hands them back to the world in that order too
+  (`leaving_redpiler_keeps_the_order_of_a_re_light_check`).
 
 **Deviation.** Turn-offs are stamped in redstone ticks. They only differ from game-tick stamps
 for torches driven at odd game ticks, which only pistons can cause.

@@ -211,6 +211,57 @@ fn scheduled_tick_count_equals_the_interpreted_engine() {
     }
 }
 
+/// Leaving redpiler hands the pending ticks back in the order they were scheduled, a burnt-out
+/// torch's re-light check (80 rt ahead) before the ticks scheduled after it for the same redstone
+/// tick: the interpreted engine carries on exactly as if it had run from the start.
+#[test]
+fn leaving_redpiler_keeps_the_order_of_a_re_light_check() {
+    let stim = stimulus(1500);
+    let (start, levers, _) = circuit(Parity::VANILLA);
+    // the interpreted run: its state after every tick, and the ticks where a re-light check is
+    // due soon together with another tick of its priority
+    let mut w = start.clone();
+    let (mut want, mut cuts) = (Vec::new(), Vec::new());
+    let mut burnt: Vec<BlockPos> = Vec::new();
+    for (t, flips) in stim.iter().enumerate() {
+        burnt.retain(|p| w.to_be_ticked.iter().any(|e| e.pos == *p));
+        burnt.extend(w.to_be_ticked.iter().filter(|e| e.ticks_left > 16).map(|e| e.pos));
+        let tied = |p: &BlockPos| {
+            let c = w.to_be_ticked.iter().find(|e| e.pos == *p).unwrap();
+            let same = |e: &&mchprs_world::TickEntry| {
+                e.pos != c.pos && (e.ticks_left, e.tick_priority) == (c.ticks_left, c.tick_priority)
+            };
+            c.ticks_left < 16 && w.to_be_ticked.iter().any(|e| same(&e))
+        };
+        if burnt.iter().any(tied) {
+            cuts.push(t);
+        }
+        for (lever, flip) in levers.iter().zip(flips) {
+            if *flip {
+                mchprs_redstone::on_use(w.get_block(*lever), &mut w, *lever);
+            }
+        }
+        mchprs_redstone::tick_world(&mut w);
+        want.push(snapshot(&w, false));
+    }
+    assert!(cuts.len() >= 5, "no re-light check is due together with another tick: {cuts:?}");
+    for &cut in cuts.iter().take(24) {
+        let mut r = BackendRunner::new(start.clone(), DIRECT);
+        for (t, flips) in stim.iter().enumerate().take(cut + 40) {
+            if t == cut {
+                r.reset_to_interpreted();
+            }
+            for (lever, flip) in levers.iter().zip(flips) {
+                if *flip {
+                    r.use_block(*lever);
+                }
+            }
+            r.tick();
+            assert!(snapshot(r.world(), false) == want[t], "left redpiler at tick {cut}, differs after tick {t}");
+        }
+    }
+}
+
 #[test]
 fn log_does_not_change_the_run() {
     let stim = stimulus(400);

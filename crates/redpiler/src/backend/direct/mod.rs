@@ -72,6 +72,17 @@ impl TickScheduler {
         blocks: &[impl AsRef<[(BlockPos, Block)]>],
     ) -> Vec<BlockPos> {
         let mut odd_positions = Vec::new();
+        // The world runs ticks of one time and priority in the order they are handed over: a
+        // `far` tick was scheduled before every tick the wheel holds for its redstone tick
+        // (see `take_far`), so it goes first.
+        for (due, node, priority, odd) in self.far.drain(..) {
+            for (pos, _) in blocks[node.index()].as_ref().iter().copied() {
+                world.schedule_tick(pos, (due - self.now) as u32, priority);
+                if odd {
+                    odd_positions.push(pos);
+                }
+            }
+        }
         for (odd, deque) in [(false, &self.queues_deque), (true, &self.odd_deque)] {
             for (idx, queues) in deque.iter().enumerate() {
                 let delay = if self.pos >= idx {
@@ -93,14 +104,6 @@ impl TickScheduler {
                             }
                         }
                     }
-                }
-            }
-        }
-        for (due, node, priority, odd) in self.far.drain(..) {
-            for (pos, _) in blocks[node.index()].as_ref().iter().copied() {
-                world.schedule_tick(pos, (due - self.now) as u32, priority);
-                if odd {
-                    odd_positions.push(pos);
                 }
             }
         }
