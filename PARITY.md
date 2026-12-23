@@ -106,6 +106,25 @@ Only turn-offs count.
 **Deviation.** Turn-offs are stamped in redstone ticks. They only differ from game-tick stamps
 for torches driven at odd game ticks, which only pistons can cause.
 
+**Counting without burning: the turn-off log.** A caller that wants to know whether a build
+would burn torches in vanilla, without the torches burning here (legacy mode, or to see every
+burnout rather than the first), can apply the rule itself to redpiler's log of turn-offs:
+
+* `Compiler::log_torch_offs(true)` turns the log on for the compiled region and returns whether
+  it is on. It is off by default, and a `reset` turns it off.
+* `Compiler::drain_torch_offs(&mut out)` moves the logged turn-offs to `out`, oldest first:
+  the torch's position and the tick it turned off in, counted from the compile (the first
+  `tick` is 0).
+* The log records what the interpreted engine shows as a lit torch going unlit in a tick, in
+  both modes; it changes nothing about the run. One entry costs one push.
+* It is exact only when every torch of the region is a node of its own. `log_torch_offs`
+  returns `false`, and the caller has to count on the interpreted engine, after a compile with
+  `optimize` (the passes can fold torches with constant inputs and merge duplicates) and for a
+  region with pistons (they move and break torches).
+
+`tests/torch_offs.rs` compares the log with the interpreted engine, torch by torch and tick by
+tick, with and without burnout.
+
 ### 4. Observers (P1, done)
 
 **Vanilla.** An observer watches the block in front of its face. When that block changes state,

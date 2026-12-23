@@ -36,6 +36,9 @@ impl DirectBackend {
                 if let Some(now) = self.clock {
                     self.torch_tick_burnout(node_id, should_be_powered, now);
                 } else if node.powered != should_be_powered {
+                    if !should_be_powered {
+                        self.log_torch_off(node_id);
+                    }
                     self.set_node(node_id, should_be_powered, bool_to_ss(should_be_powered));
                 }
             }
@@ -89,6 +92,15 @@ impl DirectBackend {
         }
     }
 
+    /// A lit torch turns off in this tick: goes to the turn-off log when it is on.
+    #[inline(always)]
+    fn log_torch_off(&mut self, node_id: NodeId) {
+        if let Some(log) = &mut self.torch_offs {
+            // `queues_this_tick` has counted the running tick already.
+            log.push((node_id, self.scheduler.now - 1));
+        }
+    }
+
     /// Torch tick with burnout (`Parity::torch_burnout`).
     fn torch_tick_burnout(&mut self, node_id: NodeId, should_be_powered: bool, now: u64) {
         let toggles = self.torch_toggles.entry(node_id).or_default();
@@ -97,6 +109,7 @@ impl DirectBackend {
         let lit = self.nodes[node_id].powered;
         if lit {
             if !should_be_powered {
+                self.log_torch_off(node_id);
                 self.set_node(node_id, false, 0);
                 self.torch_toggles.get_mut(&node_id).unwrap().push(now);
                 if recent + 1 >= TORCH_MAX_TOGGLES {

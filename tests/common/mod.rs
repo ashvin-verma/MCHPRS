@@ -97,6 +97,25 @@ impl BackendRunner {
         self.redpiler.is_some()
     }
 
+    /// `Compiler::log_torch_offs` (false on the interpreted engine).
+    #[allow(dead_code)]
+    pub fn log_torch_offs(&mut self, on: bool) -> bool {
+        match &mut self.redpiler {
+            Some(redpiler) => redpiler.compiler.log_torch_offs(on),
+            None => false,
+        }
+    }
+
+    /// `Compiler::drain_torch_offs` (nothing on the interpreted engine).
+    #[allow(dead_code)]
+    pub fn drain_torch_offs(&mut self) -> Vec<(BlockPos, u64)> {
+        let mut out = Vec::new();
+        if let Some(redpiler) = &mut self.redpiler {
+            redpiler.compiler.drain_torch_offs(&mut out);
+        }
+        out
+    }
+
     pub fn world(&self) -> &TestWorld {
         &self.world
     }

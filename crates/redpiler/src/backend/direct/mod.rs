@@ -239,6 +239,12 @@ pub struct DirectBackend {
     sim: Option<Box<pistons::PistonSim>>,
     /// Piston nodes that got a block update since the requests were last handled.
     piston_requests: Vec<NodeId>,
+    /// Set by a compile without the optimizing passes: every torch of the region is a node
+    /// of its own, holding its one block.
+    torch_nodes_exact: bool,
+    /// Torch turn-offs since the last drain, when the log is on (`log_torch_offs`): the
+    /// node and the tick it turned off in, counted from the compile.
+    torch_offs: Option<Vec<(NodeId, u64)>>,
 }
 
 impl DirectBackend {
@@ -337,6 +343,8 @@ impl JITBackend for DirectBackend {
         self.torch_toggles.clear();
         self.clock = None;
         self.parity = Parity::LEGACY;
+        self.torch_offs = None;
+        self.torch_nodes_exact = false;
 
         let nodes = std::mem::take(&mut self.nodes);
 
@@ -478,6 +486,38 @@ impl JITBackend for DirectBackend {
 
     fn has_pending_ticks(&self) -> bool {
         self.scheduler.has_pending_ticks() || self.sim.as_ref().is_some_and(|s| s.busy())
+    }
+
+    fn log_torch_offs(&mut self, on: bool) -> bool {
+        self.torch_offs = None;
+        if !on {
+            return false;
+        }
+        // The log is exact only if every torch is a node of its own with its block: the
+        // optimizing passes fold and merge nodes, and pistons move and break torches.
+        let exact = self.torch_nodes_exact
+            && self.sim.is_none()
+            && self
+                .nodes
+                .inner()
+                .iter()
+                .zip(&self.blocks)
+                .all(|(node, blocks)| !matches!(node.ty, NodeType::Torch) || blocks.len() == 1);
+        if exact {
+            self.torch_offs = Some(Vec::new());
+        }
+        exact
+    }
+
+    fn drain_torch_offs(&mut self, out: &mut Vec<(BlockPos, u64)>) {
+        let Some(log) = &mut self.torch_offs else {
+            return;
+        };
+        out.reserve(log.len());
+        for (node, tick) in log.drain(..) {
+            // `log_torch_offs` checked that every torch node has its block.
+            out.push((self.blocks[node.index()][0].0, tick));
+        }
     }
 }
 

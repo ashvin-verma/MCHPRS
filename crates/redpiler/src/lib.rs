@@ -279,6 +279,26 @@ impl Compiler {
     pub fn has_pending_ticks(&mut self) -> bool {
         self.backend().has_pending_ticks()
     }
+
+    /// Turns the log of torch turn-offs on or off for the compiled region (off by default;
+    /// a `reset` turns it off). Returns whether it is on: `false` means the backend cannot
+    /// report every torch of the region (a compile with `optimize`, which folds and merges
+    /// torches, or a region with pistons), and the caller has to count on the interpreted
+    /// engine instead. The log changes nothing about how the region runs.
+    ///
+    /// Torch burnout (vanilla: 8 turn-offs within 30 redstone ticks) can then be measured
+    /// at redpiler speed: `drain_torch_offs` gives what the interpreted engine shows as a
+    /// lit torch going unlit in a tick.
+    pub fn log_torch_offs(&mut self, on: bool) -> bool {
+        self.backend().log_torch_offs(on)
+    }
+
+    /// Moves the torch turn-offs logged since the last call to `out`, oldest first: the
+    /// torch's position and the tick it turned off in, counted from the compile (the first
+    /// `tick` after it is 0). Call it before `reset`, which drops the log.
+    pub fn drain_torch_offs(&mut self, out: &mut Vec<(BlockPos, u64)>) {
+        self.backend().drain_torch_offs(out);
+    }
 }
 
 /// Checks that redpiler can run the region exactly like the interpreted engine. Returns the

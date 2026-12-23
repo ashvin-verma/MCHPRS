@@ -210,6 +210,9 @@ pub fn compile(
         })
         .collect();
     backend.nodes = Nodes::new(nodes);
+    // The optimizing passes fold torches into constants and merge them; without them each
+    // torch of the region is one node (`log_torch_offs`).
+    backend.torch_nodes_exact = !options.optimize;
 
     // Create a mapping from block pos to backend NodeId
     for i in 0..backend.blocks.len() {

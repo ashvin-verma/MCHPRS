@@ -51,6 +51,16 @@ pub trait JITBackend {
         unimplemented!("this backend cannot run pistons")
     }
     fn has_pending_ticks(&self) -> bool;
+    /// Turns the log of torch turn-offs on or off; either way the log starts empty. Returns
+    /// whether the log is on. A backend returns `false` when it cannot report every torch of
+    /// the region with its position: the caller must then measure on the interpreted engine.
+    /// The log only records; the engine's behaviour is the same with and without it.
+    fn log_torch_offs(&mut self, _on: bool) -> bool {
+        false
+    }
+    /// Moves the logged torch turn-offs to `out`, oldest first: the torch's position and the
+    /// tick it turned off in, counted from the compile (the first `tick` is 0).
+    fn drain_torch_offs(&mut self, _out: &mut Vec<(BlockPos, u64)>) {}
     /// Inspect block for debugging
     fn inspect(&mut self, pos: BlockPos);
 }
