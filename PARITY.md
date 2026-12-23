@@ -97,6 +97,11 @@ Only turn-offs count.
   or more go to an overflow queue in the scheduler. The history and the clock move between the
   world and the backend at compile and reset, so switching engines in the middle of a burnout
   keeps it. Optimisation passes keep torches as nodes, so burnout survives `-O`.
+  A tick from the overflow queue runs before the ticks of the same priority that were scheduled
+  later for the same redstone tick, as on the interpreted engine (ticks of one priority run in
+  scheduling order). It used to run after them: a torch whose own tick fell on the re-light
+  check of a burnt-out torch feeding it then lit for one tick on redpiler only
+  (`tests/torch_offs.rs`, `log_equals_the_interpreted_engine_with_burnout`).
 
 **Deviation.** Turn-offs are stamped in redstone ticks. They only differ from game-tick stamps
 for torches driven at odd game ticks, which only pistons can cause.

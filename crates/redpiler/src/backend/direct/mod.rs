@@ -130,18 +130,35 @@ impl TickScheduler {
         self.pos = (self.pos + 1) % Self::NUM_QUEUES;
         self.now += 1;
         let mut queues = mem::take(&mut self.queues_deque[self.pos]);
-        if !self.far.is_empty() {
-            let now = self.now;
-            self.far.retain(|&(due, node, priority, odd)| {
-                if due == now && !odd {
-                    queues.0[priority as usize].push(node);
-                    false
-                } else {
-                    true
-                }
-            });
-        }
+        self.take_far(&mut queues, false);
         queues
+    }
+
+    /// Moves the `far` ticks due now (in the even or the odd game tick) to the front of
+    /// their queues. Ticks of one priority run in the order they were scheduled, and a far
+    /// tick was scheduled before every tick the wheel holds for the same redstone tick: the
+    /// interpreted engine runs a burnt-out torch's re-light check before a tick that a
+    /// neighbour scheduled the tick before.
+    fn take_far(&mut self, queues: &mut Queues, odd_half: bool) {
+        if self.far.is_empty() {
+            return;
+        }
+        let now = self.now;
+        let mut due: [Vec<NodeId>; Self::NUM_PRIORITIES] = Default::default();
+        self.far.retain(|&(at, node, priority, odd)| {
+            if at == now && odd == odd_half {
+                due[priority as usize].push(node);
+                false
+            } else {
+                true
+            }
+        });
+        for (queue, mut first) in queues.0.iter_mut().zip(due) {
+            if !first.is_empty() {
+                first.append(queue);
+                *queue = first;
+            }
+        }
     }
 
     fn end_tick(&mut self, queues: Queues) {
@@ -151,17 +168,7 @@ impl TickScheduler {
     /// The ticks due in the odd game tick of the current redstone tick.
     fn odd_queues_this_tick(&mut self) -> Queues {
         let mut queues = mem::take(&mut self.odd_deque[self.pos]);
-        if !self.far.is_empty() {
-            let now = self.now;
-            self.far.retain(|&(due, node, priority, odd)| {
-                if due == now && odd {
-                    queues.0[priority as usize].push(node);
-                    false
-                } else {
-                    true
-                }
-            });
-        }
+        self.take_far(&mut queues, true);
         queues
     }
 
