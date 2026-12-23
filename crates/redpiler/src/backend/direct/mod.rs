@@ -29,6 +29,10 @@ use tracing::{debug, warn};
 struct Queues([Vec<NodeId>; TickScheduler::NUM_PRIORITIES]);
 
 impl Queues {
+    fn len(&self) -> usize {
+        self.0.iter().map(Vec::len).sum()
+    }
+
     #[inline(always)]
     fn drain_each<F: FnMut(NodeId)>(&mut self, mut f: F) {
         for q in self.0.iter_mut() {
@@ -245,6 +249,8 @@ pub struct DirectBackend {
     /// Torch turn-offs since the last drain, when the log is on (`log_torch_offs`): the
     /// node and the tick it turned off in, counted from the compile.
     torch_offs: Option<Vec<(NodeId, u64)>>,
+    /// Scheduled ticks run since the compile (`scheduled_ticks_run`).
+    ticks_run: u64,
 }
 
 impl DirectBackend {
@@ -345,6 +351,7 @@ impl JITBackend for DirectBackend {
         self.parity = Parity::LEGACY;
         self.torch_offs = None;
         self.torch_nodes_exact = false;
+        self.ticks_run = 0;
 
         let nodes = std::mem::take(&mut self.nodes);
 
@@ -433,6 +440,7 @@ impl JITBackend for DirectBackend {
             return;
         }
         let mut queues = self.scheduler.queues_this_tick();
+        self.ticks_run += queues.len() as u64;
 
         queues.drain_each(|node_id| {
             self.tick_node(node_id);
@@ -507,6 +515,10 @@ impl JITBackend for DirectBackend {
             self.torch_offs = Some(Vec::new());
         }
         exact
+    }
+
+    fn scheduled_ticks_run(&self) -> u64 {
+        self.ticks_run
     }
 
     fn drain_torch_offs(&mut self, out: &mut Vec<(BlockPos, u64)>) {

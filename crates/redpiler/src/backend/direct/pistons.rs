@@ -365,6 +365,7 @@ impl DirectBackend {
         } else {
             self.scheduler.queues_this_tick()
         };
+        self.ticks_run += queues.len() as u64;
         self.set_phase(odd, TickPhase::ScheduledTicks);
         queues.drain_each(|node_id| {
             self.tick_node(node_id);

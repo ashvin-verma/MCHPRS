@@ -58,6 +58,7 @@ burnout. Burnout panics with a message if there is no clock.
 | 11 | Daylight detectors | P3 | deferred |
 | 12 | Sculk sensors | P3 | deferred |
 | 13 | Entities (items, minecarts, TNT, falling blocks) | P3 | deferred |
+| 14 | Scheduled ticks per game tick are not limited | P3 | counted, not limited |
 
 ### 1. Empty cauldron panic (P0, done)
 
@@ -345,6 +346,23 @@ a normal block. Deferred.
 
 All of these need an item and entity model that MCHPRS does not have. Out of scope for
 computational redstone, which is agni's use.
+
+### 14. Scheduled ticks per game tick (P3, counted)
+
+**Vanilla.** "In Java Edition, the maximum number of scheduled ticks per game tick is 65,536"
+([wiki: Tick, Scheduled tick](https://minecraft.wiki/w/Tick#Scheduled_tick)). The page does not
+say what happens to the ticks beyond that.
+
+**Here.** Neither engine has a limit: a build that has more ticks due in one game tick runs here
+and may not run in the game. Both engines let a caller count them. On the interpreted engine the
+ticks of a redstone tick are the entries of the tick list with `ticks_left <= 1` before
+`tick_world`. On redpiler `Compiler::scheduled_ticks_run()` is the number run since the compile,
+so its difference around a `tick` is that redstone tick's count; without `optimize` each
+component is a node and the two counts are equal (`tests/torch_offs.rs`,
+`scheduled_tick_count_equals_the_interpreted_engine`). A redstone tick is two game ticks.
+Repeaters, torches, comparators, lamps and observers all wait an even number of game ticks, so
+with inputs that change on redstone ticks the whole count falls in one game tick; only pistons
+put work on the odd game tick, and the count then covers both.
 
 ## Fidelity decisions
 

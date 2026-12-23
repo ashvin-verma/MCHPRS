@@ -61,6 +61,10 @@ pub trait JITBackend {
     /// Moves the logged torch turn-offs to `out`, oldest first: the torch's position and the
     /// tick it turned off in, counted from the compile (the first `tick` is 0).
     fn drain_torch_offs(&mut self, _out: &mut Vec<(BlockPos, u64)>) {}
+    /// Scheduled ticks run since the compile, in node ticks (0: the backend does not count).
+    fn scheduled_ticks_run(&self) -> u64 {
+        0
+    }
     /// Inspect block for debugging
     fn inspect(&mut self, pos: BlockPos);
 }

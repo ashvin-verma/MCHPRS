@@ -179,6 +179,38 @@ fn log_equals_the_interpreted_engine_with_burnout() {
     assert_eq!(logged(w, levers, &stim, 16), want);
 }
 
+/// The scheduled ticks redpiler runs in a redstone tick (`Compiler::scheduled_ticks_run`) are
+/// the tick entries the interpreted engine has due in it (vanilla runs at most 65,536 a game
+/// tick; a caller that builds for vanilla counts them).
+#[test]
+fn scheduled_tick_count_equals_the_interpreted_engine() {
+    for parity in [Parity::LEGACY, Parity::VANILLA] {
+        let stim = stimulus(1500);
+        let (mut w, levers, _) = circuit(parity);
+        let mut r = BackendRunner::new(w.clone(), DIRECT);
+        let (mut want, mut got) = (Vec::new(), Vec::new());
+        let mut seen = r.scheduled_ticks_run();
+        assert_eq!(seen, 0);
+        for flips in &stim {
+            for (lever, flip) in levers.iter().zip(flips) {
+                if *flip {
+                    mchprs_redstone::on_use(w.get_block(*lever), &mut w, *lever);
+                    r.use_block(*lever);
+                }
+            }
+            want.push(w.to_be_ticked.iter().filter(|e| e.ticks_left <= 1).count() as u64);
+            mchprs_redstone::tick_world(&mut w);
+            r.tick();
+            let now = r.scheduled_ticks_run();
+            got.push(now - seen);
+            seen = now;
+        }
+        let total: u64 = want.iter().sum();
+        assert!(total > 1000 && want.iter().any(|&n| n >= 3), "{total} ticks");
+        assert_eq!(got, want);
+    }
+}
+
 #[test]
 fn log_does_not_change_the_run() {
     let stim = stimulus(400);

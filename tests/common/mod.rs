@@ -106,6 +106,15 @@ impl BackendRunner {
         }
     }
 
+    /// `Compiler::scheduled_ticks_run` (0 on the interpreted engine).
+    #[allow(dead_code)]
+    pub fn scheduled_ticks_run(&mut self) -> u64 {
+        match &mut self.redpiler {
+            Some(redpiler) => redpiler.compiler.scheduled_ticks_run(),
+            None => 0,
+        }
+    }
+
     /// `Compiler::drain_torch_offs` (nothing on the interpreted engine).
     #[allow(dead_code)]
     pub fn drain_torch_offs(&mut self) -> Vec<(BlockPos, u64)> {

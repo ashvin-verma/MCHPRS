@@ -299,6 +299,18 @@ impl Compiler {
     pub fn drain_torch_offs(&mut self, out: &mut Vec<(BlockPos, u64)>) {
         self.backend().drain_torch_offs(out);
     }
+
+    /// Scheduled ticks run since the compile: the difference between two calls around a
+    /// `tick` is the number of scheduled ticks of that redstone tick. Vanilla (Java Edition)
+    /// runs at most 65,536 scheduled ticks per game tick; this engine has no such limit, so
+    /// a caller that builds for vanilla can check the count itself.
+    ///
+    /// The count is in node ticks. Without `optimize` every component is a node of its own
+    /// and the count is the interpreted engine's number of due tick entries; with it,
+    /// merged components tick once.
+    pub fn scheduled_ticks_run(&mut self) -> u64 {
+        self.backend().scheduled_ticks_run()
+    }
 }
 
 /// Checks that redpiler can run the region exactly like the interpreted engine. Returns the
