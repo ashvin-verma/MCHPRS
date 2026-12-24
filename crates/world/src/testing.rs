@@ -1,4 +1,4 @@
-use crate::{storage::Chunk, RedstoneState, TickEntry, TickPriority, World};
+use crate::{storage::Chunk, RedstoneState, SectionWorld, TickEntry, TickPriority, World};
 use mchprs_blocks::{block_entities::BlockEntity, BlockPos};
 
 /// A reference world implementation used for testing.
@@ -136,5 +136,23 @@ impl World for TestWorld {
 
     fn tick_entries_mut(&mut self) -> Option<&mut Vec<TickEntry>> {
         Some(&mut self.to_be_ticked)
+    }
+}
+
+impl SectionWorld for TestWorld {
+    fn size_in_sections(&self) -> (i32, i32, i32) {
+        (self.x_size, self.y_size, self.z_size)
+    }
+
+    fn read_section(&self, x: i32, y: i32, z: i32, out: &mut [u16; 4096]) -> bool {
+        let section = &self.chunks[(x * self.z_size + z) as usize].sections[y as usize];
+        if section.block_count() == 0 {
+            return false;
+        }
+        for (i, out) in out.iter_mut().enumerate() {
+            let i = i as u32;
+            *out = section.get_block(i & 15, i >> 8, i >> 4 & 15) as u16;
+        }
+        true
     }
 }

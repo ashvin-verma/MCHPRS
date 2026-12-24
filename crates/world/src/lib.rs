@@ -1,3 +1,4 @@
+pub mod sparse;
 pub mod storage;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -243,6 +244,17 @@ pub trait World: 'static {
     }
 
     fn flush_block_changes(&mut self) {}
+}
+
+/// A world that starts at (0, 0, 0) and can be read one chunk section at a time, from several
+/// threads (redpiler's folded compile).
+pub trait SectionWorld: World + Sync {
+    /// The world's size: chunks along x, chunk sections along y, chunks along z.
+    fn size_in_sections(&self) -> (i32, i32, i32);
+
+    /// Writes the block state ids of a section to `out`, by `y << 8 | z << 4 | x`. `out` holds
+    /// zeros. Returns false if the section is all air.
+    fn read_section(&self, x: i32, y: i32, z: i32, out: &mut [u16; 4096]) -> bool;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
