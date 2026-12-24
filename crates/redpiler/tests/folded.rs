@@ -221,10 +221,11 @@ fn compare(seed: u64, parity: Parity) -> Seen {
         .collect();
 
     let mut seen = Seen::default();
+    let sparse = sparse(&w);
     let mut sim = if seed % 2 == 0 {
         FoldedSim::compile(&w, &w.to_be_ticked, threads(1)).unwrap()
     } else {
-        FoldedSim::compile(&sparse(&w), &w.to_be_ticked, threads(3)).unwrap()
+        FoldedSim::compile(&sparse, &w.to_be_ticked, threads(3)).unwrap()
     };
     // half of the dust in one pass over the world, the rest one by one
     sim.watch_dust(&w, 2, |p| (p.x + p.z) % 2 == 0).unwrap();
@@ -270,11 +271,15 @@ fn compare(seed: u64, parity: Parity) -> Seen {
     assert!(w.to_be_ticked.is_empty());
     let mut handed = w.clone();
     sim.write_back(&mut handed);
+    let snapshot = sim.snapshot(&sparse, 2).unwrap();
     direct.reset(&mut w, bounds(&handed));
     for &p in &blocks {
         assert_eq!(handed.get_block(p), w.get_block(p), "seed {seed}: handed back at {p}");
         let entity = |w: &TestWorld| format!("{:?}", w.get_block_entity(p));
         assert_eq!(entity(&handed), entity(&w), "seed {seed}: at {p}");
+        assert_eq!(snapshot.get_block(p), w.get_block(p), "seed {seed}: snapshot at {p}");
+        let entity = format!("{:?}", snapshot.get_block_entity(p));
+        assert_eq!(entity, format!("{:?}", w.get_block_entity(p)), "seed {seed}: at {p}");
     }
     let key = |e: &mchprs_world::TickEntry| (e.ticks_left, e.tick_priority, e.pos.x, e.pos.y, e.pos.z);
     let (mut a, mut b) = (handed.to_be_ticked, w.to_be_ticked);

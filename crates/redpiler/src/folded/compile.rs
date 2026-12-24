@@ -67,6 +67,21 @@ fn classify(block: Block) -> Class {
     }
 }
 
+/// `block` in the state `variant` stands for: dust at that level, a repeater powered (bit 0) and
+/// locked (bit 1), anything else that has a state powered or lit (bit 0).
+fn with_state(mut block: Block, variant: u8) -> Block {
+    if let Some(powered) = crate::block_powered_mut(&mut block) {
+        *powered = variant & 1 != 0;
+    }
+    match &mut block {
+        Block::RedstoneWire(wire) => wire.power = variant,
+        Block::Repeater(repeater) => repeater.locked = variant & 2 != 0,
+        Block::IronTrapdoor { open, .. } => *open = variant & 1 != 0,
+        _ => {}
+    }
+    block
+}
+
 /// Block states by id, looked up instead of decoded.
 struct BlockTable {
     blocks: Vec<Block>,
@@ -571,6 +586,100 @@ impl FoldedSim {
             }
         }
         Ok(())
+    }
+
+    pub(super) fn snapshot_strips(
+        &self,
+        world: &SparseWorld,
+        threads: usize,
+    ) -> Result<SparseWorld, Refused> {
+        let table = &*TABLE;
+        let (_, height, depth) = self.size;
+        // every state a block of this world can be in, and per block state the place of its
+        // variants in the new palette: by level (dust), powered and locked (a repeater), powered
+        let mut palette = vec![0u32];
+        let mut variants: FxHashMap<u16, [u16; 16]> = FxHashMap::default();
+        for &id in world.palette() {
+            let block = table.blocks[id as usize];
+            let mut places = [0u16; 16];
+            for (i, place) in places.iter_mut().enumerate() {
+                let id = with_state(block, i as u8).get_id();
+                let at = palette.iter().position(|&p| p == id).unwrap_or_else(|| {
+                    palette.push(id);
+                    palette.len() - 1
+                });
+                *place = at as u16;
+            }
+            variants.insert(id as u16, places);
+        }
+        let mut new = SparseWorld::new(self.size.0, height, depth, palette);
+        new.redstone = world.redstone.clone();
+        new.copy_entities(world);
+        let new = Mutex::new(new);
+        strips(self.size.0 as usize, thread_count(threads), |x| {
+            let window = Window::new(table, height, world.parity());
+            let mut searcher = Searcher::new(&window, None);
+            let mut loaded = NOT_LOADED;
+            for z in 0..depth {
+                let mut column: Vec<(i32, [u16; 256])> = Vec::new();
+                for y in 0..height {
+                    let mut cells = [0u16; 4096];
+                    if !world.read_section(x, y, z, &mut cells) {
+                        continue;
+                    }
+                    for (i, cell) in cells.iter_mut().enumerate().filter(|(_, c)| **c != 0) {
+                        let i = i as i32;
+                        let pos = BlockPos::new(x << 4 | (i & 15), y << 4 | i >> 8, z << 4 | (i >> 4 & 15));
+                        let places = variants.get(cell).ok_or_else(|| {
+                            Refused::at(pos, "a block that is not in its world's palette")
+                        })?;
+                        let block = table.blocks[*cell as usize];
+                        let variant = if let Block::RedstoneWire(_) = block {
+                            window.centre(world, x, z, &mut loaded);
+                            searcher.links.clear();
+                            searcher.search_node(pos, block);
+                            let mut level = 0;
+                            for found in &searcher.links {
+                                let source = self
+                                    .node_at(found.source)
+                                    .ok_or_else(|| Refused::at(found.source, "a power source it does not know"))?;
+                                level = level.max(self.strength(source).saturating_sub(found.link.ss));
+                            }
+                            level
+                        } else if table.classes[*cell as usize] == Class::Component
+                            && let Some(state) = self.state(pos)
+                        {
+                            state.powered as u8 | (state.locked as u8) << 1
+                        } else {
+                            0
+                        };
+                        *cell = places[variant as usize];
+                    }
+                    for (dy, layer) in cells.chunks_exact(256).enumerate() {
+                        if layer.iter().any(|&c| c != 0) {
+                            column.push((y << 4 | dy as i32, layer.try_into().unwrap()));
+                        }
+                    }
+                }
+                let mut new = new.lock().unwrap();
+                for (y, cells) in &column {
+                    new.set_layer(x, *y, z, cells);
+                }
+            }
+            Ok(())
+        })?;
+        let mut new = new.into_inner().unwrap();
+        for node in 0..self.nodes.len() {
+            if Kind::of(self.nodes[node].flags) == Kind::Comparator {
+                new.set_block_entity(
+                    self.pos_of(node),
+                    BlockEntity::Comparator {
+                        output_strength: self.strength(node),
+                    },
+                );
+            }
+        }
+        Ok(new)
     }
 
     /// Sets every node's input counts from the states of its sources.

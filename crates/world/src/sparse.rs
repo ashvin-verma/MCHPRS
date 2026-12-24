@@ -84,6 +84,12 @@ impl SparseWorld {
         self.block_count
     }
 
+    /// Takes over the block entities of `other`.
+    pub fn copy_entities(&mut self, other: &SparseWorld) {
+        self.comparators = other.comparators.clone();
+        self.entities = other.entities.clone();
+    }
+
     /// Bytes allocated: (layers, table of layers, block entities).
     pub fn memory(&self) -> (usize, usize, usize) {
         let entity = std::mem::size_of::<(BlockPos, BlockEntity)>() + 1;

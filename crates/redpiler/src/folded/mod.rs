@@ -33,6 +33,7 @@ use crate::passes::Searcher;
 use mchprs_blocks::block_entities::BlockEntity;
 use mchprs_blocks::blocks::{Block, ComparatorMode};
 use mchprs_blocks::BlockPos;
+use mchprs_world::sparse::SparseWorld;
 use mchprs_world::{SectionWorld, TickPriority, World};
 use rustc_hash::FxHashMap;
 
@@ -429,6 +430,12 @@ impl FoldedSim {
         }
     }
 
+    /// `world` (the compiled one) with every component and all dust in the state it is in now,
+    /// comparator outputs included. Scheduled ticks are not part of it.
+    pub fn snapshot(&self, world: &SparseWorld, threads: usize) -> Result<SparseWorld, Refused> {
+        self.snapshot_strips(world, threads)
+    }
+
     pub fn has_pending_ticks(&self) -> bool {
         self.pending > 0
     }
@@ -472,6 +479,18 @@ impl FoldedSim {
             }
             Kind::Button => {}
             kind => panic!("cannot use a {kind:?}"),
+        }
+    }
+
+    /// Every component looks at its inputs once, as if each block of the region got a block
+    /// update: what does not agree with its inputs changes or schedules the tick that settles
+    /// it. For a build that was put together with block states of no particular meaning.
+    pub fn wake(&mut self) {
+        for index in 0..self.nodes.len() {
+            match Kind::of(self.nodes[index].flags) {
+                Kind::Comparator => self.look_comparator(index),
+                kind => self.look(index, kind),
+            }
         }
     }
 
@@ -628,6 +647,13 @@ impl FoldedSim {
         // one of `old` and `new` is 0, or neither is and the count stays
         let count = if side { &mut node.side } else { &mut node.on };
         *count = *count + (old == 0) as u8 - (new == 0) as u8;
+        self.look(index, kind);
+    }
+
+    /// A node other than a comparator looks at its inputs.
+    #[inline(always)]
+    fn look(&mut self, index: usize, kind: Kind) {
+        let node = &mut self.nodes[index];
         let flags = node.flags;
         let powered = flags & flag::POWERED != 0;
         match kind {
@@ -681,6 +707,13 @@ impl FoldedSim {
         if new != 0 {
             counts[new as usize] += 1;
         }
+        self.look_comparator(index);
+    }
+
+    #[inline(always)]
+    fn look_comparator(&mut self, index: usize) {
+        let node = &self.nodes[index];
+        let comparator = &self.comparators[node.links as usize];
         if node.flags & flag::PENDING == 0 && comparator.compute() != comparator.output {
             let priority = if node.flags & flag::FACING_DIODE != 0 {
                 TickPriority::High
