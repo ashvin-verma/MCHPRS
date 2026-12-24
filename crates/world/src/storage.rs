@@ -68,6 +68,12 @@ impl BitBuffer {
         }
     }
 
+    /// A buffer of zeros that takes memory from its first write on.
+    #[cfg(not(feature = "networking"))]
+    fn lazy(bits_per_entry: u8, entries: usize) -> BitBuffer {
+        BitBuffer::load(entries, bits_per_entry, Vec::new())
+    }
+
     fn load(entries: usize, bits_per_entry: u8, longs: Vec<u64>) -> BitBuffer {
         let entries_per_long = 64 / bits_per_entry as u64;
         BitBuffer {
@@ -85,8 +91,8 @@ impl BitBuffer {
         let arr_idx = (self.fast_arr_idx)(word_idx);
         let sub_idx =
             (word_idx as u64 - arr_idx as u64 * self.entries_per_long) * self.bits_per_entry;
-        // Find the word.
-        let word = (self.longs[arr_idx] >> sub_idx) & self.mask;
+        // Find the word. A buffer that holds no words yet is all zeros (`BitBuffer::lazy`).
+        let word = (self.longs.get(arr_idx).copied().unwrap_or(0) >> sub_idx) & self.mask;
         word as u32
     }
 
@@ -96,6 +102,9 @@ impl BitBuffer {
         let sub_idx =
             (word_idx as u64 - arr_idx as u64 * self.entries_per_long) * self.bits_per_entry;
         // Set the word.
+        if self.longs.is_empty() {
+            self.longs = vec![0; self.entries.div_ceil(self.entries_per_long as usize)];
+        }
         let mask = !(self.mask << sub_idx);
         self.longs[arr_idx] = (self.longs[arr_idx] & mask) | ((word as u64) << sub_idx);
     }
@@ -256,7 +265,12 @@ pub struct ChunkSection {
     block_count: u32,
     #[cfg(feature = "networking")]
     multi_block: CUpdateSectionBlocks,
+    /// Blocks changed since they were last sent to the players. Without networking there is
+    /// nobody to send them to: blocks go straight into `buffer`, and a section takes 2 to 4 KB
+    /// instead of 10 (nothing at all while it is empty).
+    #[cfg(feature = "networking")]
     changed_blocks: [i16; 16 * 16 * 16],
+    #[cfg(feature = "networking")]
     changed: bool,
 }
 
@@ -279,7 +293,9 @@ impl ChunkSection {
                 chunk_z: 0,
                 records: Vec::new(),
             },
+            #[cfg(feature = "networking")]
             changed_blocks: [-1; 16 * 16 * 16],
+            #[cfg(feature = "networking")]
             changed: false,
         }
     }
@@ -290,11 +306,11 @@ impl ChunkSection {
 
     pub fn get_block(&self, x: u32, y: u32, z: u32) -> u32 {
         let idx = ChunkSection::get_index(x, y, z);
+        #[cfg(feature = "networking")]
         if self.changed_blocks[idx] >= 0 {
-            self.changed_blocks[idx] as u32
-        } else {
-            self.buffer.get_entry(idx)
+            return self.changed_blocks[idx] as u32;
         }
+        self.buffer.get_entry(idx)
     }
 
     /// Sets a block in the chunk sections. Returns true if a block was changed.
@@ -308,8 +324,13 @@ impl ChunkSection {
         let idx = ChunkSection::get_index(x, y, z);
         let changed = old_block != block;
         if changed {
-            self.changed = true;
-            self.changed_blocks[idx] = block as i16;
+            #[cfg(feature = "networking")]
+            {
+                self.changed = true;
+                self.changed_blocks[idx] = block as i16;
+            }
+            #[cfg(not(feature = "networking"))]
+            self.buffer.set_entry(idx, block);
         }
         changed
     }
@@ -352,6 +373,7 @@ impl ChunkSection {
     }
 
     fn flush(&mut self) {
+        #[cfg(feature = "networking")]
         if self.changed {
             for (i, block) in self.changed_blocks.iter().enumerate() {
                 if *block >= 0 {
@@ -388,7 +410,13 @@ impl ChunkSection {
 impl Default for ChunkSection {
     fn default() -> ChunkSection {
         ChunkSection {
+            #[cfg(feature = "networking")]
             buffer: PalettedBitBuffer::new(4096, 9),
+            #[cfg(not(feature = "networking"))]
+            buffer: PalettedBitBuffer {
+                data: BitBuffer::lazy(4, 4096),
+                ..PalettedBitBuffer::new(0, 9)
+            },
             block_count: 0,
             #[cfg(feature = "networking")]
             multi_block: CUpdateSectionBlocks {
@@ -397,7 +425,9 @@ impl Default for ChunkSection {
                 chunk_z: 0,
                 records: Vec::new(),
             },
+            #[cfg(feature = "networking")]
             changed_blocks: [-1; 16 * 16 * 16],
+            #[cfg(feature = "networking")]
             changed: false,
         }
     }
