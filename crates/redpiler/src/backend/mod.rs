@@ -65,6 +65,10 @@ pub trait JITBackend {
     fn scheduled_ticks_run(&self) -> u64 {
         0
     }
+    /// Bytes allocated, by structure.
+    fn memory(&self) -> Vec<(&'static str, usize)> {
+        Vec::new()
+    }
     /// Inspect block for debugging
     fn inspect(&mut self, pos: BlockPos);
 }

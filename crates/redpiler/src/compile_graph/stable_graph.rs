@@ -317,6 +317,14 @@ impl<Node, Edge, Idx: IdxT> StableGraph<Node, Edge, Idx> {
         Some((edge.endpoints[0], edge.endpoints[1]))
     }
 
+    /// Bytes allocated for (nodes, edges).
+    pub fn memory(&self) -> (usize, usize) {
+        (
+            self.nodes.capacity() * std::mem::size_of::<RawNode<Node, Idx>>(),
+            self.edges.capacity() * std::mem::size_of::<RawEdge<Edge, Idx>>(),
+        )
+    }
+
     pub fn all_node_weights(&self) -> impl Iterator<Item = &Node> {
         self.nodes.iter().filter_map(|node| node.value.as_ref())
     }

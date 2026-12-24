@@ -1375,6 +1375,7 @@ dependencies = [
  "mchprs_blocks",
  "mchprs_redstone",
  "mchprs_world",
+ "paste",
  "petgraph",
  "redpiler_graph",
  "rustc-hash",
@@ -1412,6 +1413,7 @@ name = "mchprs_schematic"
 version = "0.5.2-dev"
 dependencies = [
  "anyhow",
+ "flate2",
  "hematite-nbt",
  "itertools",
  "mchprs_blocks",

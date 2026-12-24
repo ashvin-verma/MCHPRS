@@ -1,5 +1,6 @@
 pub mod backend;
 pub mod compile_graph;
+pub mod folded;
 pub mod passes;
 pub mod pistons;
 pub mod ril;
@@ -175,6 +176,14 @@ impl Compiler {
         if monitor.cancelled() {
             return;
         }
+        let (node_bytes, edge_bytes) = graph.memory();
+        trace!(
+            "compile graph: {} nodes in {} MB, {} links in {} MB",
+            graph.node_count(),
+            node_bytes >> 20,
+            graph.edge_count(),
+            edge_bytes >> 20
+        );
 
         let replace_backend = match self.backend {
             Some(BackendDispatcher::DirectBackend(_)) => {
@@ -310,6 +319,11 @@ impl Compiler {
     /// merged components tick once.
     pub fn scheduled_ticks_run(&mut self) -> u64 {
         self.backend().scheduled_ticks_run()
+    }
+
+    /// Bytes the compiled region takes, by structure (what a capacity study asks for).
+    pub fn memory(&mut self) -> Vec<(&'static str, usize)> {
+        self.backend().memory()
     }
 }
 

@@ -524,6 +524,33 @@ impl JITBackend for DirectBackend {
         self.ticks_run
     }
 
+    fn memory(&self) -> Vec<(&'static str, usize)> {
+        fn of<T>(v: &Vec<T>) -> usize {
+            v.capacity() * mem::size_of::<T>()
+        }
+        let queues = self.scheduler.queues_deque.iter().chain(&self.scheduler.odd_deque);
+        // a hash map keeps an entry and a control byte per slot, an eighth of them free
+        let slots = (self.pos_map.capacity() * 8 / 7).next_power_of_two();
+        let dust = |n: &&Node| matches!(n.ty, NodeType::Wire);
+        vec![
+            ("nodes", of(&self.nodes.nodes)),
+            (
+                "of these dust",
+                self.nodes.inner().iter().filter(dust).count() * mem::size_of::<Node>(),
+            ),
+            ("links", self.forward_links.len() * mem::size_of::<node::ForwardLink>()),
+            ("block lists", of(&self.blocks)),
+            (
+                "position map",
+                slots * (mem::size_of::<(BlockPos, NodeId)>() + 1),
+            ),
+            (
+                "queues",
+                queues.flat_map(|q| &q.0).map(of).sum::<usize>(),
+            ),
+        ]
+    }
+
     fn drain_torch_offs(&mut self, out: &mut Vec<(BlockPos, u64)>) {
         let Some(log) = &mut self.torch_offs else {
             return;
