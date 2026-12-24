@@ -21,6 +21,31 @@ struct FinalGraphStats {
     nodes_bytes: usize,
 }
 
+/// The order in which a node updates its targets: kind by kind, and nodes of one kind in the
+/// order they were found. Which kind comes first decides which of two ticks scheduled by one
+/// update runs first when their time and priority are the same, so it has to be fixed for a run
+/// to be repeatable (it was the iteration order of a randomly seeded `HashMap`).
+/// `crate::folded` uses the same order.
+fn update_rank(ty: &crate::compile_graph::NodeType) -> u8 {
+    use crate::compile_graph::NodeType as CNodeType;
+    match ty {
+        CNodeType::Repeater { .. } => 0,
+        CNodeType::Torch => 1,
+        CNodeType::Comparator { .. } => 2,
+        CNodeType::Lamp => 3,
+        CNodeType::Trapdoor => 4,
+        CNodeType::NoteBlock { .. } => 5,
+        CNodeType::Piston => 6,
+        // nothing below is scheduled when an input changes
+        CNodeType::Wire => 7,
+        CNodeType::Button
+        | CNodeType::Lever
+        | CNodeType::PressurePlate
+        | CNodeType::Constant
+        | CNodeType::Observer => 8,
+    }
+}
+
 fn compile_node(
     graph: &CompileGraph,
     node_idx: NodeIdx,
@@ -80,10 +105,10 @@ fn compile_node(
         let new_links = graph
             .edges(node_idx, Direction::Outgoing)
             .filter(|edge| edge.weight().ty != LinkType::Observe)
-            .sorted_by_key(|edge| nodes_map[&edge.target()])
-            .into_group_map_by(|edge| std::mem::discriminant(&graph[edge.target()].ty))
-            .into_values()
-            .flatten()
+            .sorted_by_key(|edge| {
+                let target = edge.target();
+                (update_rank(&graph[target].ty), nodes_map[&target])
+            })
             .map(|edge| unsafe {
                 let idx = edge.target();
                 let idx = nodes_map[&idx];
